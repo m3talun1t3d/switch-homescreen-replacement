@@ -32,4 +32,11 @@ struct MenuCommand {
     char nroPath[256] {};
 };
 
+struct MenuLaunchState {
+    u32 magic = 0x4D335453; // "M3TS"
+    u32 version = 1;
+    u64 activeTitleId = 0;  // Currently running/suspended ApplicationId (0 if none)
+    AccountUid activeUserUid {};
+};
+
 } // namespace monolith

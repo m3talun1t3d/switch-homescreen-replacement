@@ -88,6 +88,9 @@ bool g_AppForeground = false;
 u64  g_AppTitleId = 0;
 AccountUid g_AppUserUid {};
 
+// Suppress immediate menu relaunch while entering sleep mode (cleared on wakeup or timeout)
+int g_SleepGraceTicks = 0;
+
 alignas(0x1000) u8 g_RebootPayload[0x24000];
 
 void logSys(const char* fmt, ...) {
@@ -143,8 +146,42 @@ bool isAppActive() {
     return true;
 }
 
+void terminateCurrentApp() {
+    if (!g_AppValid) return;
+    if (serviceIsActive(&g_App.s) && !appletApplicationCheckFinished(&g_App)) {
+        // Close any child LibraryApplets owned by the game first
+        appletApplicationTerminateAllLibraryApplets(&g_App);
+        appletApplicationRequestExit(&g_App);
+
+        // Wait up to 5 seconds for graceful shutdown, then force-terminate so a stubborn game can never hang qlaunch
+        bool finished = false;
+        for (int i = 0; i < 200; ++i) {
+            if (appletApplicationCheckFinished(&g_App)) {
+                finished = true;
+                break;
+            }
+            svcSleepThread(25000000ULL); // 25 ms
+        }
+        if (!finished) {
+            logSys("app %016llX did not exit gracefully; force-terminating",
+                   static_cast<unsigned long long>(g_AppTitleId));
+            appletApplicationTerminate(&g_App);
+        }
+        appletApplicationJoin(&g_App);
+    }
+    logSys("closed app %016llX", static_cast<unsigned long long>(g_AppTitleId));
+    appletApplicationClose(&g_App);
+    g_AppValid = false;
+    g_AppForeground = false;
+    g_AppTitleId = 0;
+    g_AppUserUid = {};
+}
+
 Result launchLibraryApplet(AppletId id, bool isMenu) {
     closeHolder();
+    // Refresh running application state before launching menu so activeTitleId is accurate
+    bool appRunning = isAppActive();
+
     Result rc = appletCreateLibraryApplet(&g_Holder, id, LibAppletMode_AllForeground);
     if (R_FAILED(rc)) {
         logSys("createLibraryApplet(0x%X) failed rc=0x%08X", static_cast<unsigned>(id), rc);
@@ -153,8 +190,20 @@ Result launchLibraryApplet(AppletId id, bool isMenu) {
 
     LibAppletArgs args {};
     libappletArgsCreate(&args, 0);
-    libappletArgsSetPlayStartupSound(&args, isMenu);
+    libappletArgsSetPlayStartupSound(&args, isMenu && !appRunning);
     libappletArgsPush(&args, &g_Holder);
+
+    if (isMenu) {
+        monolith::MenuLaunchState state {};
+        state.activeTitleId = appRunning ? g_AppTitleId : 0;
+        state.activeUserUid = appRunning ? g_AppUserUid : AccountUid{};
+        AppletStorage st {};
+        if (R_SUCCEEDED(appletCreateStorage(&st, sizeof(state)))) {
+            appletStorageWrite(&st, 0, &state, sizeof(state));
+            // Note: appletHolderPushInData automatically closes &st
+            appletHolderPushInData(&g_Holder, &st);
+        }
+    }
 
     rc = appletHolderStart(&g_Holder);
     if (R_SUCCEEDED(rc)) {
@@ -169,6 +218,20 @@ Result launchLibraryApplet(AppletId id, bool isMenu) {
 
 Result launchMenu() {
     return launchLibraryApplet(AppletId_LibraryAppletShop, true);
+}
+
+void startSleep(const char* source) {
+    g_SleepGraceTicks = 120; // ~1.8s grace period so we don't spawn menu mid-sleep transition
+    Result rc = appletStartSleepSequence(true);
+    logSys("startSleep(%s) appFg=%d rc=0x%08X", source, g_AppForeground ? 1 : 0, rc);
+
+    // Fallback: if sleep failed while an application holds foreground, reclaim foreground and retry
+    if (R_FAILED(rc) && isAppActive() && g_AppForeground) {
+        Result frc = appletRequestToGetForeground();
+        g_AppForeground = false;
+        Result rc2 = appletStartSleepSequence(true);
+        logSys("startSleep(%s) retry after fg(0x%08X) rc=0x%08X", source, frc, rc2);
+    }
 }
 
 Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool clearHbFiles) {
@@ -195,13 +258,7 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
             logSys("resumed app %016llX", static_cast<unsigned long long>(titleId));
             return 0;
         }
-        appletApplicationRequestExit(&g_App);
-        appletApplicationJoin(&g_App);
-        appletApplicationClose(&g_App);
-        g_AppValid = false;
-        g_AppForeground = false;
-        g_AppTitleId = 0;
-        g_AppUserUid = {};
+        terminateCurrentApp();
     }
 
     Result rc = appletCreateApplication(&g_App, titleId);
@@ -308,21 +365,29 @@ void rebootToHekatePayload() {
 }
 
 void handleHomeButton() {
+    g_SleepGraceTicks = 0;
     if (isHolderActive() && !g_HolderIsMenu) {
         closeHolder();
         clearHomebrewLaunchFiles();
+        appletRequestToGetForeground();
         launchMenu();
     } else if (isAppActive() && g_AppForeground) {
-        // Bring qlaunch foreground and open MonolithMenu
-        serviceDispatch(appletGetServiceSession_WindowController(), 10); // AcquireForegroundRights / Return foreground
+        // CRITICAL: Use IHomeMenuFunctions::RequestToGetForeground (NOT IWindowController::AcquireForegroundRights!)
+        // to suspend the running game and bring qlaunch + MonolithMenu back to foreground!
+        Result frc = appletRequestToGetForeground();
+        logSys("HOME pressed while app %016llX active: RequestToGetForeground rc=0x%08X",
+               static_cast<unsigned long long>(g_AppTitleId), frc);
         g_AppForeground = false;
         launchMenu();
     } else if (isHolderActive() && g_HolderIsMenu && isAppActive() && !g_AppForeground) {
         // Pressing HOME while MonolithMenu is open resumes the suspended game!
         closeHolder();
         g_AppForeground = true;
-        appletApplicationRequestForApplicationToGetForeground(&g_App);
+        Result rrc = appletApplicationRequestForApplicationToGetForeground(&g_App);
+        logSys("HOME pressed in menu: resumed app %016llX rc=0x%08X",
+               static_cast<unsigned long long>(g_AppTitleId), rrc);
     } else if (!isHolderActive()) {
+        appletRequestToGetForeground();
         launchMenu();
     }
 }
@@ -333,6 +398,7 @@ void handleMenuCommand(const monolith::MenuCommand& cmd) {
     switch (cmd.kind) {
         case monolith::MenuActionKind::LaunchGame:
             if (R_FAILED(launchGame(cmd.titleId, cmd.userUid, holdR, true))) {
+                appletRequestToGetForeground();
                 launchMenu();
             }
             break;
@@ -340,34 +406,32 @@ void handleMenuCommand(const monolith::MenuCommand& cmd) {
             char safePath[256] {};
             std::memcpy(safePath, cmd.nroPath, sizeof(safePath) - 1);
             if (R_FAILED(launchHomebrew(safePath, cmd.titleId, holdR))) {
+                appletRequestToGetForeground();
                 launchMenu();
             }
             break;
         }
         case monolith::MenuActionKind::LaunchHbMenu:
             if (R_FAILED(launchHomebrew(nullptr, cmd.titleId, holdR))) {
+                appletRequestToGetForeground();
                 launchMenu();
             }
             break;
         case monolith::MenuActionKind::ResumeGame:
             if (isAppActive()) {
                 g_AppForeground = true;
-                appletApplicationRequestForApplicationToGetForeground(&g_App);
+                Result rrc = appletApplicationRequestForApplicationToGetForeground(&g_App);
+                logSys("menu ResumeGame %016llX rc=0x%08X",
+                       static_cast<unsigned long long>(g_AppTitleId), rrc);
             } else {
+                appletRequestToGetForeground();
                 launchMenu();
             }
             break;
         case monolith::MenuActionKind::TerminateGame:
-            if (isAppActive()) {
-                appletApplicationRequestExit(&g_App);
-                appletApplicationJoin(&g_App);
-                appletApplicationClose(&g_App);
-                g_AppValid = false;
-                g_AppForeground = false;
-                g_AppTitleId = 0;
-                g_AppUserUid = {};
-            }
+            terminateCurrentApp();
             clearHomebrewLaunchFiles();
+            appletRequestToGetForeground();
             launchMenu();
             break;
         case monolith::MenuActionKind::OpenWifi:
@@ -384,7 +448,7 @@ void handleMenuCommand(const monolith::MenuCommand& cmd) {
             launchLibraryApplet(AppletId_LibraryAppletMyPage, false);
             break;
         case monolith::MenuActionKind::Sleep:
-            appletStartSleepSequence(true);
+            startSleep("Menu:Sleep");
             break;
         case monolith::MenuActionKind::Reboot:
             appletStartRebootSequence();
@@ -393,30 +457,66 @@ void handleMenuCommand(const monolith::MenuCommand& cmd) {
             rebootToHekatePayload();
             break;
         default:
+            appletRequestToGetForeground();
             launchMenu();
             break;
     }
 }
 
 void pollMessages() {
-    // 1. General Channel Messages (HOME / Sleep / Shutdown / Reboot)
+    // 1. Drain ALL General Channel Messages (SAMS: HomeButton / Sleep / Shutdown / Reboot)
     AppletStorage st {};
-    if (R_SUCCEEDED(appletPopFromGeneralChannel(&st))) {
-        struct { u32 magic; u32 unk; u32 msg; u32 unk2; } hdr {};
+    while (R_SUCCEEDED(appletPopFromGeneralChannel(&st))) {
+        struct { u32 magic; u32 ver; u32 msg; u32 param; } hdr {};
         if (R_SUCCEEDED(appletStorageRead(&st, 0, &hdr, sizeof(hdr))) && hdr.magic == 0x534D4153 /* SAMS */) {
-            if (hdr.msg == 5) handleHomeButton();                 // RequestHomeMenu
-            else if (hdr.msg == 11) appletStartSleepSequence(true);
-            else if (hdr.msg == 12) appletStartShutdownSequence();
-            else if (hdr.msg == 13) appletStartRebootSequence();
+            logSys("GeneralChannel SAMS ver=%u msg=%u param=%u", hdr.ver, hdr.msg, hdr.param);
+            if (hdr.msg == 2) {
+                handleHomeButton();                     // RequestHomeMenu (SwitchBrew verified: 0x02)
+            } else if (hdr.msg == 3) {
+                startSleep("GeneralChannel:Sleep");     // Sleep request
+            }
         }
         appletStorageClose(&st);
     }
 
-    // 2. Applet Messages (HOME / Power button)
+    // 2. Drain ALL Applet Messages (HOME / Power button / Sleep / AutoPowerDown)
     u32 msg = 0;
-    if (R_SUCCEEDED(appletGetMessage(&msg))) {
-        if (msg == 20) handleHomeButton();                        // DetectShortPressingHomeButton
-        else if (msg == 22 || msg == 28) appletStartSleepSequence(true); // Power button / AutoPowerDown
+    while (R_SUCCEEDED(appletGetMessage(&msg))) {
+        switch (msg) {
+            case 20: // DetectShortPressingHomeButton
+                handleHomeButton();
+                break;
+            case 22: // DetectShortPressingPowerButton
+                startSleep("PowerButton");
+                break;
+            case 25: // RequestToPrepareSleep
+                logSys("AppletMessage=25 RequestToPrepareSleep");
+                g_SleepGraceTicks = 120;
+                break;
+            case 26: // FinishedSleepSequence (console just woke up!)
+                logSys("AppletMessage=26 FinishedSleepSequence");
+                g_SleepGraceTicks = 0;
+                break;
+            case 27: // SleepRequiredByHighTemperature
+                startSleep("HighTemperature");
+                break;
+            case 28: // SleepRequiredByLowBattery
+                startSleep("LowBattery");
+                break;
+            case 29: // AutoPowerDown
+                startSleep("AutoPowerDown");
+                break;
+            case 1:  // ChangeIntoForeground
+            case 2:  // ChangeIntoBackground
+            case 15: // FocusStateChanged
+            case 16: // Resume
+            case 30: // OperationModeChanged
+            case 31: // PerformanceModeChanged
+                break;
+            default:
+                logSys("AppletMessage=%u", msg);
+                break;
+        }
     }
 }
 
@@ -426,6 +526,9 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
+    // Acquire foreground rights once at boot (IWindowController cmd 10) and apply idle/auto-sleep policy
+    serviceDispatch(appletGetServiceSession_WindowController(), 10);
+    appletRequestToGetForeground();
     appletLoadAndApplyIdlePolicySettings();
     clearHomebrewLaunchFiles();
 
@@ -439,7 +542,12 @@ int main(int argc, char* argv[]) {
 
     // Never exit qlaunch (exiting triggers AM fatal 2128-0100!)
     while (true) {
+        if (g_SleepGraceTicks > 0) g_SleepGraceTicks--;
+
         pollMessages();
+
+        // Keep running application state up to date (catches games exiting on their own)
+        bool appRunning = isAppActive();
 
         // Check if active LibraryApplet (MonolithMenu or Wi-Fi/Album/Controllers/HBL) finished
         if (g_HolderValid && !isHolderActive()) {
@@ -460,11 +568,15 @@ int main(int argc, char* argv[]) {
                 handleMenuCommand(cmd);
             } else {
                 if (!wasMenu) clearHomebrewLaunchFiles();
-                if (!isAppActive() || !g_AppForeground) {
+                appRunning = isAppActive();
+                if ((!appRunning || !g_AppForeground) && g_SleepGraceTicks == 0) {
+                    appletRequestToGetForeground();
                     launchMenu();
                 }
             }
-        } else if (!g_HolderValid && !isAppActive()) {
+        } else if (!g_HolderValid && (!appRunning || !g_AppForeground) && g_SleepGraceTicks == 0) {
+            // Reclaim foreground and show menu whenever no LibraryApplet and no foreground game is active
+            appletRequestToGetForeground();
             launchMenu();
         }
 

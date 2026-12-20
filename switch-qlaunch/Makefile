@@ -23,7 +23,7 @@ DATA        :=
 
 APP_TITLE   := Switch Homescreen Replacement
 APP_AUTHOR  := m3talun1t3d
-APP_VERSION := 1.0.0
+APP_VERSION := 1.0.1
 APP_ICON    := $(TOPDIR)/icon.jpg
 
 ifeq ($(BUILD_MODE),system)

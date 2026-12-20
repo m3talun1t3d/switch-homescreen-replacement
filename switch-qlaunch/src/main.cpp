@@ -118,6 +118,26 @@ int main(int argc, char* argv[]) {
     if (R_SUCCEEDED(appletPopInData(&argsSt))) {
         appletStorageClose(&argsSt);
     }
+
+    // Pop optional MenuLaunchState (currently running/suspended game info)
+    u64 runningTitleId = 0;
+    AccountUid runningUserUid {};
+    AppletStorage stateSt {};
+    if (R_SUCCEEDED(appletPopInData(&stateSt))) {
+        monolith::MenuLaunchState state {};
+        if (R_SUCCEEDED(appletStorageRead(&stateSt, 0, &state, sizeof(state))) &&
+            state.magic == 0x4D335453) {
+            runningTitleId = state.activeTitleId;
+            runningUserUid = state.activeUserUid;
+        }
+        appletStorageClose(&stateSt);
+    }
+    if (runningTitleId == 0) {
+        u64 curAppId = 0;
+        if (R_SUCCEEDED(appletGetCurrentApplicationId(&curAppId)) && curAppId != 0) {
+            runningTitleId = curAppId;
+        }
+    }
 #endif
 
     static const SocketInitConfig sockCfg = {
@@ -149,6 +169,9 @@ int main(int argc, char* argv[]) {
 
     {
         monolith::MonolithCinemaUI ui;
+#ifdef MONOLITH_MENU_APPLET
+        ui.setRunningApplication(runningTitleId, runningUserUid);
+#endif
         if (ui.init()) {
             logBoot("UI init OK, entering main loop");
             ui.runMainLoop();

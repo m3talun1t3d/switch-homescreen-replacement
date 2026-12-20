@@ -12,6 +12,10 @@ A modern Smart TV / cinema-style **Nintendo Switch Home Menu (`qlaunch`) replace
 
 - **Monolith Cinema UI (60 FPS SDL2):** Full-bleed crossfading game hero artwork, SDF anti-aliased frosted glass pills, glowing focus halos, box art showcase, and responsive controller + full touchscreen support (1:1 finger shelf scrolling & tap targets).
 - **Stock-Style Multi-User Selection Modal:** Automatically lists all Nintendo Switch user profiles (up to 8) with their real nicknames and character/Mii JPEG avatars, remembers your last used profile, resumes cleanly when re-selecting the active game + user, and skips automatically on single-user consoles.
+- **Suspended Game Management & Native Sleep:**
+  - Press **`HOME`** mid-game to suspend and return cleanly to the homescreen with an emerald **`PLAYING`** indicator, **`▶ Resume Game`**, and **`✕ Close Software`** controls.
+  - Press **`HOME`** again (or **`A`** on the running game) to resume immediately, or press **`X`** to open the **Close Software?** confirmation dialog (with graceful exit + 5-second force-terminate safeguard).
+  - Physical **Power** button sleep, **System → Sleep Mode**, and Horizon OS auto-sleep/low-battery/thermal sleep all work reliably in-game and on the homescreen.
 - **Direct Homebrew `.nro` Launching + Full-RAM Title Takeover:**
   - Launch any `.nro` directly from the Homebrew shelf via Atmosphère's official `hbl.nsp` using a tiny ~5 ms trampoline (`hbmenu_trampoline.nro`) and return straight back to the homescreen on exit.
   - Hold **`R` + `A`** on any game to open **Full-RAM `hbmenu`** (Title Takeover), or hold **`R` + `A`** on any homebrew app to run that specific `.nro` in Full-RAM mode.
@@ -48,10 +52,12 @@ Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet m
 | **`L` / tap `R`** | Switch tabs (`Home`, `Games`, `Homebrew`, `Install`, `System`) |
 | **Hold `R` + `A` on a Game** | Launch **Full-RAM `hbmenu`** (Atmosphère Title Takeover) |
 | **Hold `R` + `A` on Homebrew** | Launch that specific `.nro` in **Full-RAM Title Takeover** mode |
+| **`X`** | Open **Close Software?** confirmation when a game is suspended (Home/Games) |
 | **`Y`** | Refresh HD game art & descriptions (Home/Games) or refresh PC catalog (Install) |
 | **`+`** | Toggle Favorite on selected game |
 | **`-`** | Jump directly to the Install tab |
-| **`HOME`** | Return from game/homebrew to launcher, or press `HOME` again to resume a suspended game |
+| **`HOME`** | Suspend running game/homebrew and return to launcher, or press `HOME` again to resume |
+| **`POWER`** | Put console into Sleep Mode (in-game or on the homescreen) |
 | **Touchscreen** | Tap tabs/buttons, drag shelves 1:1, tap a focused card to launch, single-tap any user avatar in the User Picker |
 
 ---
@@ -61,10 +67,10 @@ Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet m
 > **Requirement:** Nintendo Switch running **Atmosphère** + **Hekate** (EmuNAND recommended).
 
 ### 1. Test Safely First (Optional)
-Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.0-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
+Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.1-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
 
 ### 2. Full Home Screen Replacement (`qlaunch`)
-1. Download and extract **`Switch-Homescreen-Replacement-v1.0.0-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
+1. Download and extract **`Switch-Homescreen-Replacement-v1.0.1-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
    - This installs `atmosphere/contents/0100000000001000/exefs.nsp`, `010000000000100B/exefs.nsp`, `0100000000001042/exefs.nsp`, `switch/MonolithNX/MonolithNX.nro`, `monolith/hbmenu_trampoline.nro`, and `monolith/config.json`.
    - *(Note: If you already have a `monolith/config.json`, keep your existing one.)*
 2. **Enable Direct Homebrew `.nro` Launching (2-step safe setup):**

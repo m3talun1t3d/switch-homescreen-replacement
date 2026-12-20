@@ -23,6 +23,7 @@ enum class TouchTarget {
     SettingsGear,
     InstallStatusPill,
     HeroPlay,
+    HeroCloseGame,
     HeroFavorite,
     HeroBoxArt,
     GameCard,
@@ -35,7 +36,10 @@ enum class TouchTarget {
     SystemCard,
     UserPickerCard,
     UserPickerCancel,
-    UserPickerBackdrop
+    UserPickerBackdrop,
+    CloseConfirmAction,
+    CloseConfirmCancel,
+    CloseConfirmBackdrop
 };
 
 struct TouchHitRect {
@@ -58,6 +62,10 @@ public:
     bool init();
     void shutdown();
     void runMainLoop();
+    void setRunningApplication(u64 titleId, AccountUid userUid) {
+        m_runningTitleId = titleId;
+        m_runningUserUid = userUid;
+    }
 
 private:
     void loadAssetsAndData();
@@ -88,6 +96,7 @@ private:
     void renderSystemPage();
     void renderFooterAndToast();
     void renderUserPickerModal();
+    void renderCloseConfirmModal();
 
     void showToast(const std::string& msg, SDL_Color accent = {245, 158, 11, 255});
     void editPcServerAddress();
@@ -95,6 +104,8 @@ private:
     void dispatchHomebrewLaunch(const std::string& nroPath, bool holdR, bool& running);
     void requestLaunchGame(int gameIdx, bool holdR, bool& running);
     void confirmUserPickerLaunch(int userIdx, bool holdR, bool& running);
+    int findRunningGameIndex() const;
+    bool isSelectedGameRunning() const;
     std::vector<LanGameEntry> getFilteredLanGames() const;
 
     SDL_Window* m_window = nullptr;
@@ -142,6 +153,12 @@ private:
     int m_pendingGameIdx = 0;
     int m_userPickerIdx = 0;
     int m_lastUserIdx = 0;
+
+    // Currently running/suspended software state + "Close Software?" modal
+    u64 m_runningTitleId = 0;
+    AccountUid m_runningUserUid {};
+    bool m_closeConfirmOpen = false;
+    int m_closeConfirmBtn = 0; // 0=Close Software, 1=Cancel
 
     // Touchscreen hit targets & drag state
     std::vector<TouchHitRect> m_hitRects;
