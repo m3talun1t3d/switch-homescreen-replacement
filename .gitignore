@@ -1,0 +1,27 @@
+# devkitPro / Switch build artifacts
+switch-qlaunch/build_*/
+switch-qlaunch/out/
+switch-qlaunch/*.elf
+switch-qlaunch/*.nro
+switch-qlaunch/*.nacp
+switch-qlaunch/*.nsp
+switch-qlaunch/*.map
+switch-qlaunch/*.lst
+*.o
+*.d
+
+# PC server runtime cache (large TitleDB JSONs & cached art)
+pc-server/cache/
+pc-server/node_modules/
+
+# Logs & local Switch data
+*.log
+last_user.bin
+next_nro.txt
+hb_exit_after.flag
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

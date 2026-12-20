@@ -1,0 +1,150 @@
+#pragma once
+
+#include <switch.h>
+#include <SDL2/SDL.h>
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace monolith {
+
+enum class PageId {
+    Home = 0,
+    Games,
+    Homebrew,
+    Install,
+    System
+};
+
+struct GameEntry {
+    u64 titleId = 0;
+    std::string titleIdHex;
+    std::string name;
+    std::string publisher;
+    std::string displayVersion;
+    std::string genre;
+    std::string releaseYear;
+    int players = 0;
+    std::string description;
+    bool hasRealMeta = false;
+    bool favorite = false;
+
+    std::vector<u8> iconJpeg;        // 256x256 JPEG from Horizon ns service
+    std::string customArtPath;       // Cached 16:9 HD eShop banner (sdmc:/monolith/art/<TID>_banner.jpg or <TID>.jpg)
+    std::string boxArtPath;          // Cached HD official box art (sdmc:/monolith/art/<TID>_box.jpg)
+    SDL_Texture* cardTex = nullptr;  // Pre-rendered rounded 16:9 cinema card texture
+    SDL_Texture* heroTex = nullptr;  // Pre-rendered lush 1280x720 full-bleed hero texture
+    SDL_Texture* boxArtTex = nullptr;// Pre-rendered rounded HD box art cover for hero showcase
+    SDL_Color accentColor = {56, 189, 248, 255};
+};
+
+struct HomebrewEntry {
+    std::string name;
+    std::string author;
+    std::string version;
+    std::string nroPath;
+    std::string category;
+    std::string description;
+
+    std::vector<u8> iconJpeg;       // Embedded JPEG icon from NRO ASET section
+    SDL_Texture* tileTex = nullptr; // Pre-rendered gradient developer tile texture
+    SDL_Texture* heroTex = nullptr; // Full-bleed atmospheric backdrop
+    SDL_Color cardColor = {51, 65, 85, 255};
+};
+
+struct UserProfileEntry {
+    AccountUid uid {};
+    std::string nickname;
+    std::vector<u8> iconJpeg;        // Real Switch user avatar JPEG (character or Mii)
+    SDL_Texture* avatarTex = nullptr;// Pre-rendered rounded portrait avatar texture
+    SDL_Color accentColor = {56, 189, 248, 255};
+};
+
+struct InstalledInventory {
+    std::unordered_set<u64> baseIds;
+    std::unordered_map<u64, u32> patchVersions; // baseId -> installed patch version
+    std::unordered_set<u64> dlcIds;
+};
+
+struct LanContentFile {
+    u64 titleId = 0;
+    std::string titleIdHex;
+    std::string kind;   // "base", "update", "dlc"
+    u32 version = 0;
+    u64 sizeBytes = 0;
+    std::string ext;
+    std::string urlPath;
+};
+
+enum class LanInstallState {
+    NotInstalled,
+    UpdateAvailable,
+    UpToDate
+};
+
+struct LanGameEntry {
+    std::string baseTitleIdHex;
+    u64 baseTitleId = 0;
+    std::string title;
+    bool hasBase = false;
+    bool hasUpdate = false;
+    u32 updateVersion = 0;
+    int dlcCount = 0;
+    u64 totalSizeBytes = 0;
+    double sizeGB = 0.0;
+
+    std::vector<LanContentFile> files;
+    std::vector<LanContentFile> missingFiles;
+    double missingSizeGB = 0.0;
+    LanInstallState state = LanInstallState::NotInstalled;
+    std::string statusBadge = "Not Installed";
+    std::string contentSummary;
+};
+
+enum class JobStatus {
+    Queued,
+    Active,
+    Done,
+    Failed
+};
+
+struct InstallJob {
+    std::string id;
+    std::string title;
+    std::string sourceUrl;    // Full HTTP URL if LAN pull
+    std::string localFile;    // Temp file path if Web browser upload
+    std::string sourceLabel;  // "Home Network" or "Web Upload"
+    std::string stageText;
+    u64 totalBytes = 0;
+    u64 doneBytes = 0;
+    float progress = 0.0f;    // 0..100
+    float speedMBs = 0.0f;
+    bool installToNand = false;
+    JobStatus status = JobStatus::Queued;
+};
+
+struct AppConfig {
+    std::string pcServerUrl = "http://192.168.1.100:8099";
+    int webUploadPort = 8080;
+    bool installToNand = false;
+    std::unordered_set<std::string> favorites;
+};
+
+struct SystemStatus {
+    bool wifiConnected = false;
+    std::string ipAddress = "0.0.0.0";
+    u32 batteryPercent = 100;
+    bool charging = false;
+    float brightness = 0.8f;
+    bool bluetoothOn = true;
+    int tvResolution = 0; // 0=Auto, 1=1080p, 2=720p
+    double sdFreeGB = 0.0;
+    double sdTotalGB = 0.0;
+    double nandFreeGB = 0.0;
+    double nandTotalGB = 0.0;
+};
+
+} // namespace monolith

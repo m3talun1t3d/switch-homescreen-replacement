@@ -1,0 +1,1671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>m3talun1t3d — Switch Launcher</title>
+<style>
+  :root {
+    --bg-dark: #05070c;
+    --card-surface: #0e121d;
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --border-focus: #ffffff;
+    --accent-gold: #f59e0b;
+    --accent-gold-glow: rgba(245, 158, 11, 0.42);
+    --accent-cyan: #38bdf8;
+    --accent-purple: #c084fc;
+    --accent-emerald: #10b981;
+    --text-primary: #ffffff;
+    --text-secondary: rgba(248, 250, 252, 0.74);
+    --text-dim: rgba(248, 250, 252, 0.48);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  *:focus { outline: none !important; }
+
+  html, body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background-color: var(--bg-dark);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Display', sans-serif;
+    color: var(--text-primary);
+    user-select: none;
+  }
+
+  /* 1. DUAL CROSSFADE AMBIENT BACKDROP (SMOOTH ART TRANSITIONS, ZERO FLICKER) */
+  .hero-backdrop-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    background-size: cover;
+    background-position: center 22%;
+    transition: opacity 0.65s ease-in-out, transform 6s ease-out;
+    pointer-events: none;
+  }
+
+  /* 2. CONTINUOUS MULTI-STOP SCRIM (SEAMLESS DISSOLVE INTO #05070c) */
+  .hero-scrim-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    background:
+      linear-gradient(180deg, rgba(5, 7, 12, 0.88) 0%, rgba(5, 7, 12, 0.24) 16%, transparent 32%),
+      linear-gradient(90deg, rgba(5, 7, 12, 0.96) 0%, rgba(5, 7, 12, 0.80) 42%, rgba(5, 7, 12, 0.20) 75%, transparent 100%),
+      linear-gradient(180deg,
+        transparent 0%,
+        rgba(5, 7, 12, 0.06) 24%,
+        rgba(5, 7, 12, 0.26) 40%,
+        rgba(5, 7, 12, 0.60) 54%,
+        rgba(5, 7, 12, 0.88) 68%,
+        #05070c 81%,
+        #05070c 100%
+      );
+    pointer-events: none;
+  }
+
+  /* 3. VIEWPORT SHELL */
+  .viewport-grid {
+    position: relative;
+    z-index: 10;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: clamp(16px, 2vh, 26px) clamp(28px, 3vw, 54px) clamp(14px, 1.7vh, 22px);
+    gap: 10px;
+  }
+
+  /* TOP HEADER */
+  .top-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 58px;
+    gap: 16px;
+    flex-shrink: 0;
+  }
+
+  .header-left-cluster {
+    display: flex;
+    align-items: center;
+    gap: clamp(14px, 1.8vw, 28px);
+  }
+
+  .logo-clean {
+    width: clamp(44px, 3.4vw, 58px);
+    height: clamp(44px, 3.4vw, 58px);
+    object-fit: contain;
+    filter: drop-shadow(0 0 14px rgba(245, 158, 11, 0.55));
+    cursor: pointer;
+  }
+
+  .nav-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(12, 16, 26, 0.80);
+    padding: 5px 6px;
+    border-radius: 38px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(12px);
+  }
+
+  .bumper-hint {
+    font-size: 11px;
+    font-weight: 900;
+    color: var(--text-dim);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    padding: 4px 8px;
+    margin: 0 4px;
+  }
+
+  .tab-pill {
+    padding: clamp(7px, 0.9vh, 11px) clamp(16px, 1.6vw, 26px);
+    border-radius: 32px;
+    font-size: clamp(14px, 1.1vw, 18px);
+    font-weight: 850;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .tab-pill.active-tab {
+    background: #ffffff;
+    color: #05070c;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  }
+
+  .tab-pill:focus, .tab-pill:hover {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    transform: scale(1.05);
+  }
+
+  .tab-pill.active-tab:focus, .tab-pill.active-tab:hover {
+    background: #ffffff;
+    color: #000000;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.72);
+  }
+
+  .header-right-cluster {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .status-pill {
+    background: rgba(12, 16, 26, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 8px 16px;
+    border-radius: 28px;
+    font-size: clamp(12px, 0.88vw, 14.5px);
+    font-weight: 800;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: transform 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+    white-space: nowrap;
+  }
+
+  .status-pill.installing {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(14, 165, 233, 0.16);
+  }
+
+  .status-pill:focus, .status-pill:hover {
+    background: #ffffff;
+    color: #05070c;
+    border-color: #ffffff;
+    transform: scale(1.05);
+    box-shadow: 0 0 18px rgba(255, 255, 255, 0.35);
+  }
+
+  .pulse-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent-emerald);
+    box-shadow: 0 0 8px var(--accent-emerald);
+    flex-shrink: 0;
+  }
+
+  .pulse-dot.busy {
+    background: var(--accent-cyan);
+    box-shadow: 0 0 10px var(--accent-cyan);
+    animation: pulseGlow 1.1s infinite ease-in-out;
+  }
+
+  @keyframes pulseGlow {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+  }
+
+  .sys-metrics {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    background: rgba(12, 16, 26, 0.74);
+    border: 1px solid var(--border-subtle);
+    padding: 7px 14px;
+    border-radius: 24px;
+    font-size: 13px;
+    font-weight: 800;
+    color: #e2e8f0;
+  }
+
+  .header-icon-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 13px;
+    background: rgba(12, 16, 26, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+  }
+  .header-icon-btn:focus, .header-icon-btn:hover {
+    background: #ffffff;
+    color: #05070c;
+    transform: scale(1.08);
+    box-shadow: 0 0 16px rgba(255, 255, 255, 0.35);
+  }
+
+  .clock-text {
+    font-size: clamp(16px, 1.3vw, 21px);
+    font-weight: 850;
+    color: #ffffff;
+    letter-spacing: 0.4px;
+    margin-left: 2px;
+  }
+
+  /* HERO INFOCENTER */
+  .hero-infocenter {
+    max-width: 980px;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(8px, 1.05vh, 13px);
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  .hero-badge-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .tri-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: clamp(11px, 0.85vw, 14px);
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    padding: 6px 16px;
+    border-radius: 24px;
+  }
+
+  .badge-continue { color: #38bdf8; background: rgba(14, 165, 233, 0.16); border: 1px solid rgba(56, 189, 248, 0.45); }
+  .badge-library  { color: #c084fc; background: rgba(192, 132, 252, 0.16); border: 1px solid rgba(192, 132, 252, 0.45); }
+  .badge-seerr    { color: #f59e0b; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45); }
+
+  .timer-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(7, 9, 14, 0.78);
+    border: 1px solid var(--border-subtle);
+    padding: 6px 14px;
+    border-radius: 22px;
+    font-size: 12.5px;
+    font-weight: 850;
+    color: #cbd5e1;
+    letter-spacing: 0.8px;
+  }
+
+  .timer-track {
+    width: 44px;
+    height: 4.5px;
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .timer-fill {
+    width: 0%;
+    height: 100%;
+    background: var(--accent-gold);
+  }
+
+  .timer-fill.animating {
+    animation: timerProgress 9s linear forwards;
+  }
+
+  @keyframes timerProgress {
+    0% { width: 0%; }
+    100% { width: 100%; }
+  }
+
+  .cinema-title-4k {
+    font-size: clamp(32px, 3.5vw, 56px);
+    font-weight: 900;
+    letter-spacing: -0.8px;
+    line-height: 1.04;
+    color: #ffffff;
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.9);
+  }
+
+  .meta-chips-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: clamp(13px, 0.98vw, 16px);
+    font-weight: 750;
+    color: #cbd5e1;
+  }
+
+  .spec-pill {
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    padding: 3px 11px;
+    border-radius: 7px;
+    font-size: clamp(11.5px, 0.82vw, 13.5px);
+    font-weight: 800;
+    color: #ffffff;
+  }
+
+  .overview-text {
+    font-size: clamp(14px, 1.15vw, 19px);
+    line-height: 1.48;
+    color: rgba(255, 255, 255, 0.92);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 860px;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+  }
+
+  .action-deck {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 2px;
+  }
+
+  .primary-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: clamp(10px, 1.2vh, 14px) clamp(24px, 2.2vw, 36px);
+    border-radius: 40px;
+    background: #ffffff;
+    color: #07090e;
+    font-size: clamp(15px, 1.15vw, 19px);
+    font-weight: 900;
+    border: none;
+    cursor: pointer;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .primary-action-btn:focus, .primary-action-btn:hover {
+    transform: scale(1.06);
+    background: var(--accent-gold);
+    color: #000000;
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.55), 0 10px 28px rgba(0, 0, 0, 0.6);
+  }
+
+  .secondary-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: clamp(10px, 1.2vh, 14px) clamp(18px, 1.6vw, 28px);
+    border-radius: 40px;
+    background: rgba(16, 22, 34, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-size: clamp(14px, 1.05vw, 17px);
+    font-weight: 850;
+    cursor: pointer;
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s ease, border-color 0.16s ease;
+  }
+
+  .secondary-action-btn:focus, .secondary-action-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+    border-color: #ffffff;
+    transform: scale(1.05);
+  }
+
+  .arrow-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: rgba(16, 22, 34, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-size: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+  }
+
+  .arrow-btn:focus, .arrow-btn:hover {
+    background: rgba(255, 255, 255, 0.26);
+    border-color: #ffffff;
+    transform: scale(1.1);
+  }
+
+  /* LOWER SHELVES CONTAINER */
+  .decks-container {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(10px, 1.4vh, 16px);
+    position: relative;
+    z-index: 10;
+    flex: 1;
+    justify-content: flex-end;
+    min-height: 0;
+  }
+
+  .utility-page-active .hero-infocenter { display: none; }
+  .utility-page-active .decks-container {
+    justify-content: flex-start;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .utility-page-active .decks-container::-webkit-scrollbar { width: 5px; }
+  .utility-page-active .decks-container::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+
+  .deck-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    gap: 12px;
+  }
+
+  .deck-caption {
+    font-size: 12.5px;
+    font-weight: 850;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+
+  .deck-action-btn {
+    font-size: 12px;
+    font-weight: 850;
+    color: var(--accent-gold);
+    background: rgba(245, 158, 11, 0.08);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    padding: 4px 13px;
+    border-radius: 16px;
+    cursor: pointer;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    transition: all 0.16s ease;
+  }
+
+  .deck-action-btn:focus, .deck-action-btn:hover {
+    background: var(--accent-gold);
+    color: #05070c;
+    border-color: var(--accent-gold);
+    box-shadow: 0 0 16px var(--accent-gold-glow);
+    transform: scale(1.06);
+  }
+
+  .tiles-row {
+    display: flex;
+    gap: 14px;
+    overflow-x: auto;
+    overflow-y: visible;
+    padding: 12px 14px 16px;
+    margin: -12px -14px -16px;
+    scroll-behavior: smooth;
+  }
+  .tiles-row::-webkit-scrollbar { display: none; }
+
+  /* 16:9 CINEMA GAME CARDS */
+  .game-card {
+    width: clamp(208px, 15.5vw, 258px);
+    height: clamp(114px, 13.8vh, 144px);
+    border-radius: 16px;
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    cursor: pointer;
+    flex-shrink: 0;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, border-color 0.16s ease;
+  }
+
+  .game-card:focus, .game-card:hover, .game-card.selected-hero {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 3px #ffffff, 0 14px 28px rgba(0, 0, 0, 0.8), 0 0 22px rgba(255, 255, 255, 0.38);
+    transform: translateY(-4px) scale(1.04);
+    z-index: 20;
+  }
+
+  .game-card-overlay {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(5, 7, 12, 0.08) 28%, rgba(5, 7, 12, 0.94) 100%);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 9px 11px;
+  }
+
+  .game-card-top {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+  }
+
+  .fav-star {
+    font-size: 13px;
+    color: var(--accent-gold);
+    background: rgba(5, 7, 12, 0.72);
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(245, 158, 11, 0.38);
+  }
+
+  .game-card-title {
+    font-size: 14.5px;
+    font-weight: 850;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .game-card-meta {
+    font-size: 11.5px;
+    font-weight: 750;
+    color: var(--accent-gold);
+  }
+
+  /* HOMEBREW DEVELOPER TILES */
+  .hb-tile {
+    width: clamp(168px, 12.2vw, 204px);
+    height: clamp(84px, 10vh, 102px);
+    border-radius: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, border-color 0.16s ease;
+  }
+
+  .hb-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .hb-tile:focus, .hb-tile:hover, .hb-tile.selected-hero {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 3px #ffffff, 0 12px 26px rgba(0, 0, 0, 0.78), 0 0 22px rgba(255, 255, 255, 0.4);
+    transform: translateY(-4px) scale(1.05);
+    z-index: 20;
+  }
+
+  /* FILTER PILLS INSIDE GAMES TAB */
+  .filter-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .filter-chip {
+    padding: 6px 16px;
+    border-radius: 22px;
+    background: rgba(14, 18, 29, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .filter-chip.active, .filter-chip:focus, .filter-chip:hover {
+    background: #ffffff;
+    color: #05070c;
+    border-color: #ffffff;
+    transform: scale(1.04);
+  }
+
+  /* INSTALLER & SYSTEM CARDS */
+  .install-layout {
+    display: grid;
+    grid-template-columns: 1.05fr 1.35fr;
+    gap: 18px;
+    margin-top: 4px;
+  }
+
+  .glass-card {
+    background: rgba(13, 17, 28, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 18px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    backdrop-filter: blur(14px);
+  }
+
+  .glass-card h3 {
+    font-size: 16px;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .web-address-box {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 14px;
+    padding: 12px 14px;
+  }
+
+  .qr-box {
+    width: 78px;
+    height: 78px;
+    background: #ffffff;
+    border-radius: 10px;
+    padding: 6px;
+    flex-shrink: 0;
+  }
+
+  .drop-zone {
+    border: 2px dashed rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.06);
+    border-radius: 14px;
+    padding: 14px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .drop-zone:hover, .drop-zone.drag-over {
+    border-color: var(--accent-gold);
+    background: rgba(245, 158, 11, 0.14);
+  }
+
+  .lan-game-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .lan-game-card {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 9px 11px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-align: left;
+    color: #fff;
+  }
+  .lan-game-card:hover, .lan-game-card:focus {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: #ffffff;
+    transform: translateY(-2px);
+  }
+  .lan-thumb {
+    width: 56px;
+    height: 56px;
+    border-radius: 10px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+
+  .job-row {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 13px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .job-row.active {
+    border-color: rgba(56, 189, 248, 0.5);
+    background: rgba(14, 165, 233, 0.09);
+  }
+
+  .job-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 13.5px;
+    font-weight: 850;
+  }
+
+  .job-sub {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+    font-weight: 700;
+  }
+
+  .progress-track {
+    height: 7px;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #38bdf8, #f59e0b);
+    transition: width 0.35s ease;
+  }
+
+  .storage-track {
+    height: 9px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.10);
+    overflow: hidden;
+  }
+  .storage-fill {
+    height: 100%;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--accent-cyan), var(--accent-gold));
+  }
+
+  .system-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+
+  .sys-tile {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    padding: 15px 16px;
+    text-align: left;
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: all 0.15s ease;
+  }
+  .sys-tile:focus, .sys-tile:hover {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: var(--accent-gold);
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 2px var(--accent-gold);
+  }
+
+  .toggle-pill {
+    padding: 3px 10px;
+    border-radius: 14px;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.6px;
+  }
+  .toggle-on  { background: rgba(16, 185, 129, 0.22); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.5); }
+  .toggle-off { background: rgba(255, 255, 255, 0.08); color: #94a3b8; border: 1px solid rgba(255, 255, 255, 0.16); }
+
+  /* QUICK BACKGROUND INSTALL DRAWER MODAL */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 6, 11, 0.88);
+    backdrop-filter: blur(8px);
+    z-index: 200;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay.active { display: flex; }
+
+  .modal-box {
+    background: #0e1320;
+    border: 1px solid var(--accent-gold);
+    border-radius: 20px;
+    width: min(740px, 92vw);
+    max-height: 86vh;
+    padding: 24px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.9), 0 0 32px var(--accent-gold-glow);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+  }
+
+  .modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 12px;
+  }
+
+  .close-btn {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #fff;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    font-size: 20px;
+    cursor: pointer;
+  }
+  .close-btn:focus, .close-btn:hover { background: #fff; color: #05070c; }
+
+  /* CONTROLLER BAR */
+  .controller-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--text-dim);
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    flex-shrink: 0;
+  }
+
+  .glyph-group { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .glyph-item { display: inline-flex; align-items: center; gap: 6px; }
+  .key-cap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 900;
+  }
+</style>
+</head>
+<body>
+  <!-- Smooth dual crossfade layers for game art slideshow -->
+  <div class="hero-backdrop-layer" id="bgLayerA" style="opacity:1;"></div>
+  <div class="hero-backdrop-layer" id="bgLayerB" style="opacity:0;"></div>
+  <div class="hero-scrim-layer"></div>
+
+  <div class="viewport-grid" id="viewportRoot">
+    <!-- TOP HEADER -->
+    <header class="top-header">
+      <div class="header-left-cluster">
+        <img src="assets/logo_trans.png" alt="m3talun1t3d" class="logo-clean" onclick="window.location.href='index.html'" title="Back to Preview Gallery">
+
+        <nav class="nav-tabs" id="navTabs">
+          <span class="bumper-hint">L</span>
+          <button class="tab-pill active-tab" data-page="home" onclick="switchPage('home')" tabindex="0">Home</button>
+          <button class="tab-pill" data-page="games" onclick="switchPage('games')" tabindex="0">Games</button>
+          <button class="tab-pill" data-page="homebrew" onclick="switchPage('homebrew')" tabindex="0">Homebrew</button>
+          <button class="tab-pill" data-page="install" onclick="switchPage('install')" tabindex="0">Install</button>
+          <button class="tab-pill" data-page="system" onclick="switchPage('system')" tabindex="0">System</button>
+          <span class="bumper-hint">R</span>
+        </nav>
+      </div>
+
+      <div class="header-right-cluster">
+        <button class="status-pill installing" id="headerInstallPill" onclick="openInstallModal()" tabindex="0" title="Background Network Installer">
+          <span class="pulse-dot busy" id="headerInstallDot"></span>
+          <span id="headerInstallText">Installing Metroid Prime (58%)</span>
+        </button>
+
+        <div class="sys-metrics">
+          <span title="Wi-Fi Connected">📶</span>
+          <span title="Controller Connected">🎮</span>
+          <span title="Battery">🔋 88%</span>
+        </div>
+
+        <button class="header-icon-btn" title="Switch System Settings" onclick="openSwitchSettings()" tabindex="0" aria-label="Switch System Settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+
+        <span class="clock-text" id="clockDisplay">9:55 PM</span>
+      </div>
+    </header>
+
+    <!-- HERO INFOCENTER (SHARED ACROSS HOME, GAMES & HOMEBREW) -->
+    <main class="hero-infocenter" id="heroInfocenter"></main>
+
+    <!-- DYNAMIC LOWER SHELVES / INSTALLER / SYSTEM -->
+    <section class="decks-container" id="lowerDecks"></section>
+
+    <!-- CLEAN CONTROLLER BAR -->
+    <footer class="controller-bar">
+      <div class="glyph-group">
+        <span class="glyph-item"><span class="key-cap">A</span> Play / Select</span>
+        <span class="glyph-item"><span class="key-cap">B</span> Back</span>
+        <span class="glyph-item"><span class="key-cap">L</span><span class="key-cap">R</span> Switch Tab (Q / E)</span>
+        <span class="glyph-item"><span class="key-cap">-</span> Quick Install (I)</span>
+      </div>
+      <div>m3talun1t3d LAUNCHER • <a href="web-installer.html" style="color:var(--accent-cyan);text-decoration:none;">WEB UPLOADER</a> &nbsp;•&nbsp; <a href="index.html" style="color:var(--accent-gold);text-decoration:none;">GALLERY</a></div>
+    </footer>
+  </div>
+
+  <!-- BUILT-IN BACKGROUND INSTALL DRAWER -->
+  <div class="modal-overlay" id="installModal" onclick="if(event.target===this) closeInstallModal()">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <div style="font-size:19px;font-weight:900;">Built-In Network &amp; USB Installer</div>
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">Send games from any browser on your Wi-Fi or install directly from your local network — no external apps needed.</div>
+        </div>
+        <button class="close-btn" onclick="closeInstallModal()" tabindex="0">&times;</button>
+      </div>
+      <div id="installModalBody"></div>
+    </div>
+  </div>
+
+  <input type="file" id="hiddenFilePicker" style="display:none;" accept=".nsp,.nsz,.xci,.xcz" onchange="handleLocalFileSelect(this.files)">
+
+  <script src="shared-data.js"></script>
+  <script>
+    const { GAMES, NETWORK_CATALOG, HOMEBREW, installer, getClockString, showToast } = window.MonolithNX;
+
+    let activePage = 'home';
+    let selectedGameIndex = 0;
+    let selectedHomebrewIndex = 0;
+    let heroMode = 'game'; // 'game' | 'homebrew'
+    let activeGameFilter = 'ALL';
+    let bgToggle = false;
+    let currentBgUrl = '';
+    let autoCycleTimer = null;
+
+    // Stylized scannable-look QR SVG for http://192.168.0.142:8080
+    const QR_SVG = `<svg viewBox="0 0 29 29" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+      <rect width="29" height="29" fill="#ffffff"/>
+      <path fill="#05070c" d="M1,1h7v7h-7zM2,2v5h5v-5zM3,3h3v3h-3z M21,1h7v7h-7zM22,2v5h5v-5zM23,3h3v3h-3z M1,21h7v7h-7zM2,22v5h5v-5zM3,23h3v3h-3z
+      M10,2h2v2h-2zM14,1h2v3h-2zM17,3h2v2h-2zM10,6h4v2h-4zM16,6h3v2h-3zM2,10h3v2h-3zM7,10h3v3h-3zM12,10h5v2h-5zM19,10h3v3h-3zM24,10h3v2h-3z
+      M1,14h2v4h-2zM5,14h3v2h-3zM10,14h3v4h-3zM15,13h3v3h-3zM20,15h4v2h-4zM26,14h2v4h-2zM4,18h4v2h-4zM14,18h4v2h-4zM21,19h3v3h-3z
+      M10,21h2v3h-2zM14,22h4v2h-4zM19,24h3v4h-3zM24,22h4v2h-4zM11,26h5v2h-5zM25,26h3v2h-3z"/>
+    </svg>`;
+
+    function updateClock() {
+      const el = document.getElementById('clockDisplay');
+      if (el) el.textContent = getClockString();
+    }
+    setInterval(updateClock, 10000);
+    updateClock();
+
+    // Smooth crossfade for full-bleed game artwork
+    function setBackdrop(url) {
+      if (!url || url === currentBgUrl) return;
+      currentBgUrl = url;
+      const layerA = document.getElementById('bgLayerA');
+      const layerB = document.getElementById('bgLayerB');
+      bgToggle = !bgToggle;
+      const incoming = bgToggle ? layerB : layerA;
+      const outgoing = bgToggle ? layerA : layerB;
+      incoming.style.backgroundImage = `url("${url}")`;
+      incoming.style.opacity = '1';
+      outgoing.style.opacity = '0';
+    }
+
+    function restartAutoCycle() {
+      clearInterval(autoCycleTimer);
+      if (activePage === 'home' || activePage === 'games') {
+        autoCycleTimer = setInterval(() => {
+          if (document.getElementById('installModal').classList.contains('active')) return;
+          if (heroMode === 'game' && GAMES.length > 1) {
+            selectedGameIndex = (selectedGameIndex + 1) % GAMES.length;
+            renderHero();
+            highlightSelectedCards();
+          }
+        }, 9000);
+      }
+    }
+
+    function updateHeaderInstallPill() {
+      const pill = document.getElementById('headerInstallPill');
+      const dot = document.getElementById('headerInstallDot');
+      const text = document.getElementById('headerInstallText');
+      const active = installer.getActiveJob();
+      if (!installer.serverEnabled) {
+        pill.classList.remove('installing');
+        dot.className = 'pulse-dot';
+        dot.style.background = '#94a3b8';
+        dot.style.boxShadow = 'none';
+        text.textContent = 'Installer Paused';
+      } else if (active) {
+        pill.classList.add('installing');
+        dot.className = 'pulse-dot busy';
+        dot.style.background = '';
+        dot.style.boxShadow = '';
+        text.textContent = `Installing ${active.title} (${Math.round(active.progress)}%)`;
+      } else {
+        pill.classList.remove('installing');
+        dot.className = 'pulse-dot';
+        dot.style.background = '#10b981';
+        dot.style.boxShadow = '0 0 8px #10b981';
+        text.textContent = 'Wi-Fi Install Ready';
+      }
+    }
+
+    function renderHero() {
+      const hero = document.getElementById('heroInfocenter');
+
+      if (heroMode === 'homebrew') {
+        const hb = HOMEBREW[selectedHomebrewIndex] || HOMEBREW[0];
+        setBackdrop(hb.backdrop);
+        const counter = `${String(selectedHomebrewIndex + 1).padStart(2, '0')} / ${String(HOMEBREW.length).padStart(2, '0')}`;
+        hero.innerHTML = `
+          <div class="hero-badge-row">
+            <div class="tri-badge badge-seerr">★ HOMEBREW // ${hb.category.toUpperCase()}</div>
+            <div class="timer-pill"><span>${counter}</span></div>
+          </div>
+          <h1 class="cinema-title-4k">${hb.name}</h1>
+          <div class="meta-chips-row">
+            <span class="spec-pill">${hb.category}</span>
+            <span>•</span>
+            <span style="color:var(--accent-gold);">${hb.tag}</span>
+          </div>
+          <p class="overview-text">${hb.desc}</p>
+          <div class="action-deck">
+            <button class="primary-action-btn" onclick="launchHomebrew('${hb.id}')" tabindex="0">▶ Open ${hb.name}</button>
+            <button class="secondary-action-btn" onclick="showToast('${hb.name} pinned to your Home screen', '#f59e0b')" tabindex="0">★ Pin to Home</button>
+            <button class="arrow-btn" onclick="cycleHero(-1)" tabindex="0" title="Previous">‹</button>
+            <button class="arrow-btn" onclick="cycleHero(1)" tabindex="0" title="Next">›</button>
+          </div>
+        `;
+        return;
+      }
+
+      const g = GAMES[selectedGameIndex] || GAMES[0];
+      setBackdrop(g.backdrop);
+      const counter = `${String(selectedGameIndex + 1).padStart(2, '0')} / ${String(GAMES.length).padStart(2, '0')}`;
+      hero.innerHTML = `
+        <div class="hero-badge-row">
+          <div class="tri-badge ${g.badgeClass}">${g.badge}</div>
+          <div class="timer-pill" title="Auto-cycles through your installed games">
+            <span>${counter}</span>
+            <div class="timer-track"><div class="timer-fill animating" key="${g.id}-${Date.now()}"></div></div>
+          </div>
+        </div>
+        <h1 class="cinema-title-4k">${g.title}</h1>
+        <div class="meta-chips-row">
+          <span class="spec-pill">${g.genre}</span>
+          <span>•</span>
+          <span style="color:var(--accent-gold);">${g.playtime}</span>
+          <span>•</span>
+          <span>${g.year}</span>
+          <span>•</span>
+          <span class="spec-pill">${g.size}</span>
+        </div>
+        <p class="overview-text">${g.overview}</p>
+        <div class="action-deck">
+          <button class="primary-action-btn" onclick="launchGame('${g.id}')" tabindex="0">▶ Play Game</button>
+          <button class="secondary-action-btn" onclick="toggleFavorite('${g.id}')" tabindex="0">${g.favorite ? '★ Favorited' : '☆ Add to Favorites'}</button>
+          <button class="arrow-btn" onclick="cycleHero(-1)" tabindex="0" title="Previous Game">‹</button>
+          <button class="arrow-btn" onclick="cycleHero(1)" tabindex="0" title="Next Game">›</button>
+        </div>
+      `;
+    }
+
+    function cycleHero(dir) {
+      if (heroMode === 'homebrew') {
+        selectedHomebrewIndex = (selectedHomebrewIndex + dir + HOMEBREW.length) % HOMEBREW.length;
+      } else {
+        selectedGameIndex = (selectedGameIndex + dir + GAMES.length) % GAMES.length;
+      }
+      renderHero();
+      highlightSelectedCards();
+      restartAutoCycle();
+    }
+
+    function selectGameById(id) {
+      const idx = GAMES.findIndex(g => g.id === id);
+      if (idx === -1) return;
+      heroMode = 'game';
+      selectedGameIndex = idx;
+      renderHero();
+      highlightSelectedCards();
+      restartAutoCycle();
+    }
+
+    function selectHomebrew(idx) {
+      heroMode = 'homebrew';
+      selectedHomebrewIndex = idx;
+      renderHero();
+      highlightSelectedCards();
+    }
+
+    function toggleFavorite(id) {
+      const g = GAMES.find(x => x.id === id);
+      if (!g) return;
+      g.favorite = !g.favorite;
+      showToast(g.favorite ? `Added ${g.short} to Favorites` : `Removed ${g.short} from Favorites`, '#f59e0b');
+      renderHero();
+      renderLowerDecks();
+    }
+
+    function highlightSelectedCards() {
+      const activeGameId = GAMES[selectedGameIndex]?.id;
+      const activeHbId = HOMEBREW[selectedHomebrewIndex]?.id;
+      document.querySelectorAll('.game-card').forEach(card => {
+        card.classList.toggle('selected-hero', heroMode === 'game' && card.dataset.gameId === activeGameId);
+      });
+      document.querySelectorAll('.hb-tile').forEach(tile => {
+        tile.classList.toggle('selected-hero', heroMode === 'homebrew' && tile.dataset.hbId === activeHbId);
+      });
+    }
+
+    function launchGame(id) {
+      const g = GAMES.find(x => x.id === id);
+      if (g) showToast(`Launching ${g.short}...`, '#10b981');
+    }
+
+    function launchHomebrew(id) {
+      const hb = HOMEBREW.find(x => x.id === id);
+      if (hb) showToast(`Opening ${hb.name}...`, '#f59e0b');
+    }
+
+    function openSwitchSettings() {
+      showToast('Opening Nintendo Switch System Settings...', '#38bdf8');
+    }
+
+    function editPcServerHtml() {
+      const val = prompt('Enter your Home Network PC Server IP or URL (e.g. 192.168.0.101:8099):', installer.lanShareUrl);
+      if (val && val.trim()) {
+        let clean = val.trim().replace(/\/+$/, '');
+        if (!clean.startsWith('http://') && !clean.startsWith('https://')) clean = 'http://' + clean;
+        installer.lanShareUrl = clean;
+        showToast('PC Server updated: ' + clean, '#10b981');
+        renderLowerDecks();
+      }
+    }
+
+    function switchPage(page) {
+      activePage = page;
+      document.querySelectorAll('.tab-pill').forEach(b => b.classList.toggle('active-tab', b.dataset.page === page));
+      const root = document.getElementById('viewportRoot');
+      const isUtility = (page === 'install' || page === 'system');
+      root.classList.toggle('utility-page-active', isUtility);
+
+      heroMode = (page === 'homebrew') ? 'homebrew' : 'game';
+      renderHero();
+      renderLowerDecks();
+      restartAutoCycle();
+    }
+
+    function renderGameCards(list) {
+      const activeGameId = GAMES[selectedGameIndex]?.id;
+      return list.map(g => `
+        <div class="game-card ${heroMode === 'game' && g.id === activeGameId ? 'selected-hero' : ''}"
+             data-game-id="${g.id}"
+             style="background-image:url('${g.backdrop}')"
+             onmouseenter="selectGameById('${g.id}')" onfocus="selectGameById('${g.id}')"
+             onclick="launchGame('${g.id}')" tabindex="0">
+          <div class="game-card-overlay">
+            <div class="game-card-top">
+              ${g.favorite ? '<span class="fav-star" title="Favorite">★</span>' : '<span></span>'}
+            </div>
+            <div>
+              <div class="game-card-title">${g.short}</div>
+              <div class="game-card-meta">${g.lastPlayed} • ${g.genre}</div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderInstallerViewHtml(isModal = false) {
+      const sdUsedPct = Math.round(((installer.sdTotalGB - installer.sdFreeGB) / installer.sdTotalGB) * 100);
+
+      const jobsHtml = installer.jobs.length === 0
+        ? `<div style="font-size:13px;color:var(--text-secondary);padding:12px 0;">No active installs. Open the address on the left or pick a game from your Local Network below.</div>`
+        : installer.jobs.map(j => `
+            <div class="job-row ${j.status === 'active' ? 'active' : ''}">
+              <div class="job-top">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${j.title}</span>
+                <span style="color:${j.status === 'done' ? '#34d399' : '#38bdf8'};white-space:nowrap;">
+                  ${j.status === 'done' ? '✓ Ready to Play' : `${Math.round(j.progress)}% • ${j.speedMBs} MB/s`}
+                </span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${j.progress}%"></div></div>
+              <div class="job-sub">
+                <span>${j.source} • ${j.stage}</span>
+                <span>${j.sizeGB.toFixed(1)} GB</span>
+              </div>
+            </div>
+          `).join('');
+
+      const lanCardsHtml = NETWORK_CATALOG.map(g => {
+        const installed = GAMES.some(x => x.id === g.id);
+        return `
+          <button class="lan-game-card" onclick="installer.installFromNetwork('${g.id}', 'Home Network')" tabindex="0">
+            <img src="${g.icon}" alt="${g.short}" class="lan-thumb">
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:13.5px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.short}</div>
+              <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">${g.genre} • ${g.size}</div>
+              <div style="font-size:11px;font-weight:850;color:${installed ? '#34d399' : 'var(--accent-gold)'};margin-top:3px;">
+                ${installed ? '✓ Already Installed' : '⬇ Install Over Wi-Fi'}
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="${isModal ? '' : 'install-layout'}" style="${isModal ? 'display:flex;flex-direction:column;gap:14px;' : ''}">
+          <!-- LEFT COLUMN: WEB BROWSER UPLOAD + STORAGE -->
+          <div class="glass-card">
+            <h3>
+              <span>Send Games Over Wi-Fi (Web Upload)</span>
+              <span class="toggle-pill ${installer.serverEnabled ? 'toggle-on' : 'toggle-off'}">${installer.serverEnabled ? 'ONLINE' : 'PAUSED'}</span>
+            </h3>
+
+            <div class="web-address-box">
+              <div class="qr-box">${QR_SVG}</div>
+              <div style="min-width:0;">
+                <div style="font-size:12px;color:var(--text-secondary);font-weight:750;">Open on your PC or Phone browser:</div>
+                <div style="font-size:18px;font-weight:900;color:#38bdf8;margin:2px 0 6px;">${installer.webUrl}</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <a href="web-installer.html" target="_blank" class="deck-action-btn" style="text-decoration:none;">Preview Web Page ↗</a>
+                  <button class="deck-action-btn" style="color:#cbd5e1;border-color:rgba(255,255,255,0.2);background:transparent;" onclick="installer.toggleServer()">
+                    ${installer.serverEnabled ? 'Pause' : 'Resume'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="drop-zone" id="sampleDropZone"
+                 onclick="document.getElementById('hiddenFilePicker').click()"
+                 ondragover="event.preventDefault(); this.classList.add('drag-over');"
+                 ondragleave="this.classList.remove('drag-over');"
+                 ondrop="event.preventDefault(); this.classList.remove('drag-over'); handleLocalFileSelect(event.dataTransfer.files);">
+              <div style="font-size:14px;font-weight:900;color:#fde68a;">⬆ Drop a Game File Here (or Click to Test Upload)</div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">Runs silently in the background — you can keep browsing or playing</div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <div class="job-sub"><span>microSD Storage</span><span>${installer.sdFreeGB} GB free of ${installer.sdTotalGB} GB</span></div>
+              <div class="storage-track"><div class="storage-fill" style="width:${sdUsedPct}%"></div></div>
+            </div>
+
+            <div style="font-size:12px;color:var(--text-secondary);display:flex;justify-content:space-between;align-items:center;padding-top:4px;border-top:1px solid rgba(255,255,255,0.08);">
+              <span>USB-C Cable Transfer also ready when plugged in</span>
+              <span style="color:#34d399;font-weight:800;">● Ready</span>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: LOCAL NETWORK LIBRARY + ACTIVE QUEUE -->
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="glass-card">
+              <h3>
+                <span>Home Network Games (${installer.lanShareUrl.replace('http://', '').split('/')[0]})</span>
+                <div style="display:flex;gap:8px;">
+                  <button class="deck-action-btn" onclick="editPcServerHtml()" tabindex="0">✎ Set PC IP</button>
+                  <button class="deck-action-btn" onclick="showToast('Refreshed Home Network game folder', '#38bdf8')" tabindex="0">↻ Refresh</button>
+                </div>
+              </h3>
+              <div class="lan-game-grid">${lanCardsHtml}</div>
+            </div>
+
+            <div class="glass-card">
+              <h3>
+                <span>Background Activity</span>
+                <span style="font-size:12px;color:var(--accent-gold);">${installer.jobs.length} ${installer.jobs.length === 1 ? 'TRANSFER' : 'TRANSFERS'}</span>
+              </h3>
+              <div style="display:flex;flex-direction:column;gap:8px;max-height:${isModal ? '200px' : '195px'};overflow-y:auto;">
+                ${jobsHtml}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLowerDecks() {
+      const decks = document.getElementById('lowerDecks');
+
+      if (activePage === 'home') {
+        decks.innerHTML = `
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Continue Playing &amp; Your Games (${GAMES.length})</span>
+              <button class="deck-action-btn" onclick="switchPage('games')" tabindex="0">Browse All Games →</button>
+            </div>
+            <div class="tiles-row" id="gamesShelf">
+              ${renderGameCards(GAMES)}
+            </div>
+          </div>
+
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Homebrew &amp; Apps</span>
+              <button class="deck-action-btn" onclick="switchPage('homebrew')" tabindex="0">All Homebrew →</button>
+            </div>
+            <div class="tiles-row" id="homebrewShelf">
+              ${HOMEBREW.slice(0, 7).map((h, i) => `
+                <div class="hb-tile" data-hb-id="${h.id}" onmouseenter="selectHomebrew(${i})" onfocus="selectHomebrew(${i})"
+                     onclick="launchHomebrew('${h.id}')" tabindex="0">
+                  <img src="${h.banner}" alt="${h.name}">
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else if (activePage === 'games') {
+        const filtered = GAMES.filter(g => {
+          if (activeGameFilter === 'FAV') return g.favorite;
+          if (activeGameFilter === 'ACTION') return g.genre.toLowerCase().includes('action') || g.genre.toLowerCase().includes('sci-fi');
+          if (activeGameFilter === 'FUN') return g.genre.toLowerCase().includes('platform') || g.genre.toLowerCase().includes('racing') || g.genre.toLowerCase().includes('fighting');
+          return true;
+        });
+        const favorites = GAMES.filter(g => g.favorite);
+
+        decks.innerHTML = `
+          <div>
+            <div class="deck-header">
+              <div class="filter-bar">
+                ${[
+                  ['ALL', `All Games (${GAMES.length})`],
+                  ['FAV', `Favorites (${favorites.length})`],
+                  ['ACTION', 'Action & Adventure'],
+                  ['FUN', 'Platform, Racing & Party']
+                ].map(([k, label]) => `
+                  <button class="filter-chip ${activeGameFilter === k ? 'active' : ''}" onclick="setFilter('${k}')" tabindex="0">${label}</button>
+                `).join('')}
+              </div>
+              <button class="deck-action-btn" onclick="switchPage('install')" tabindex="0">＋ Install New Game</button>
+            </div>
+            <div class="tiles-row" id="gamesShelf">
+              ${renderGameCards(filtered)}
+            </div>
+          </div>
+
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Quick Pick — Favorites &amp; Most Played</span>
+              <span style="font-size:12px;color:var(--text-dim);font-weight:750;">Hover or arrow across any title to preview</span>
+            </div>
+            <div class="tiles-row">
+              ${renderGameCards(favorites.length ? favorites : GAMES.slice(0, 5))}
+            </div>
+          </div>
+        `;
+      } else if (activePage === 'homebrew') {
+        const emuStream = HOMEBREW.filter(h => ['Emulation', 'Streaming', 'Media'].includes(h.category));
+        const utilities = HOMEBREW.filter(h => !['Emulation', 'Streaming', 'Media'].includes(h.category));
+        decks.innerHTML = `
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Emulation, Streaming &amp; Media</span>
+            </div>
+            <div class="tiles-row">
+              ${emuStream.map(h => {
+                const idx = HOMEBREW.indexOf(h);
+                return `<div class="hb-tile" data-hb-id="${h.id}" onmouseenter="selectHomebrew(${idx})" onfocus="selectHomebrew(${idx})" onclick="launchHomebrew('${h.id}')" tabindex="0"><img src="${h.banner}" alt="${h.name}"></div>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Saves, Files &amp; Console Tools</span>
+            </div>
+            <div class="tiles-row">
+              ${utilities.map(h => {
+                const idx = HOMEBREW.indexOf(h);
+                return `<div class="hb-tile" data-hb-id="${h.id}" onmouseenter="selectHomebrew(${idx})" onfocus="selectHomebrew(${idx})" onclick="launchHomebrew('${h.id}')" tabindex="0"><img src="${h.banner}" alt="${h.name}"></div>`;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else if (activePage === 'install') {
+        decks.innerHTML = `
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Built-In Network &amp; USB Game Installer</span>
+            </div>
+            ${renderInstallerViewHtml(false)}
+          </div>
+        `;
+      } else if (activePage === 'system') {
+        const sdUsedPct = Math.round(((installer.sdTotalGB - installer.sdFreeGB) / installer.sdTotalGB) * 100);
+        const nandUsedPct = Math.round(((installer.nandTotalGB - installer.nandFreeGB) / installer.nandTotalGB) * 100);
+        decks.innerHTML = `
+          <div>
+            <div class="deck-header">
+              <span class="deck-caption">Console Power, Boot &amp; Settings</span>
+            </div>
+            <div class="install-layout">
+              <div class="glass-card">
+                <h3><span>Console &amp; Switch Settings</span></h3>
+                <div class="system-grid">
+                  <button class="sys-tile" style="border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.10);" onclick="openSwitchSettings()" tabindex="0">
+                    <strong style="font-size:15px;">⚙ Switch System Settings</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Display, Audio, TV Output, Wi-Fi &amp; Data</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Opening Nintendo Switch Controllers & Grip menu...', '#c084fc')" tabindex="0">
+                    <strong style="font-size:15px;">🎮 Controllers &amp; Grip</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Pair Joy-Con or Pro Controller</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Opening Nintendo Switch Album & Screenshots...', '#38bdf8')" tabindex="0">
+                    <strong style="font-size:15px;">🖼 Album &amp; Captures</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">View screenshots and video clips</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Opening User Profile & Play Activity...', '#f59e0b')" tabindex="0">
+                    <strong style="font-size:15px;">👤 User Profile</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Switch active user or avatar</span>
+                  </button>
+                </div>
+
+                <h3 style="margin-top:6px;"><span>Power &amp; Boot</span></h3>
+                <div class="system-grid">
+                  <button class="sys-tile" onclick="showToast('Restarting into Hekate...', '#f59e0b')" tabindex="0">
+                    <strong style="font-size:15px;">⚡ Reboot to Hekate</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Open Hekate boot menu</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Restarting Switch...', '#38bdf8')" tabindex="0">
+                    <strong style="font-size:15px;">↻ Restart Switch</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Quick reboot back to Monolith</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Switching to Standard Switch Mode...', '#c084fc')" tabindex="0">
+                    <strong style="font-size:15px;">🛡 Standard Switch Mode</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Restart into stock system</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Entering Sleep Mode...', '#10b981')" tabindex="0">
+                    <strong style="font-size:15px;">🌙 Sleep Mode</strong>
+                    <span style="font-size:12px;color:var(--text-secondary);">Standby power</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="glass-card">
+                <h3><span>Storage &amp; Network</span></h3>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div class="job-sub"><span>microSD Card</span><span>${installer.sdFreeGB} GB free of ${installer.sdTotalGB} GB</span></div>
+                  <div class="storage-track"><div class="storage-fill" style="width:${sdUsedPct}%"></div></div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div class="job-sub"><span>Console Storage</span><span>${installer.nandFreeGB} GB free of ${installer.nandTotalGB} GB</span></div>
+                  <div class="storage-track"><div class="storage-fill" style="width:${nandUsedPct}%;background:linear-gradient(90deg,#c084fc,#38bdf8);"></div></div>
+                </div>
+                <div class="system-grid" style="margin-top:4px;">
+                  <button class="sys-tile" style="border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.10);" onclick="editPcServerHtml()" tabindex="0">
+                    <strong style="font-size:14px;">🖥 Home Network PC Server</strong>
+                    <span style="font-size:12px;color:#38bdf8;">${installer.lanShareUrl}</span>
+                  </button>
+                  <button class="sys-tile" onclick="showToast('Opening Wi-Fi Settings (192.168.0.142)', '#38bdf8')" tabindex="0">
+                    <strong style="font-size:14px;">📶 Wi-Fi Network</strong>
+                    <span style="font-size:12px;color:#34d399;">Connected • 192.168.0.142</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function setFilter(f) {
+      activeGameFilter = f;
+      renderLowerDecks();
+    }
+
+    function handleLocalFileSelect(files) {
+      if (!files || !files.length) return;
+      Array.from(files).forEach(f => installer.installCustomFile(f.name, f.size));
+    }
+
+    function openInstallModal() {
+      document.getElementById('installModalBody').innerHTML = renderInstallerViewHtml(true);
+      document.getElementById('installModal').classList.add('active');
+    }
+
+    function closeInstallModal() {
+      document.getElementById('installModal').classList.remove('active');
+    }
+
+    // Live background installer updates
+    installer.subscribe((eng, evt) => {
+      updateHeaderInstallPill();
+      if (evt && evt.msg && evt.type !== 'tick') {
+        showToast(evt.msg, evt.type === 'installed' ? '#10b981' : '#38bdf8');
+      }
+      if (evt && evt.type === 'installed') {
+        selectedGameIndex = 0;
+        if (activePage === 'home' || activePage === 'games') {
+          renderHero();
+          renderLowerDecks();
+        }
+      }
+      if (activePage === 'install') renderLowerDecks();
+      if (document.getElementById('installModal').classList.contains('active')) {
+        document.getElementById('installModalBody').innerHTML = renderInstallerViewHtml(true);
+      }
+    });
+
+    // Full 2D TV Remote / Switch D-Pad & Bumper Spatial Navigation
+    const pageOrder = ['home', 'games', 'homebrew', 'install', 'system'];
+
+    function focusAndScroll(el) {
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      } catch (e) {}
+    }
+
+    function getNavRows() {
+      const rows = [];
+      const topRow = Array.from(document.querySelectorAll('.tab-pill, .header-right-cluster .status-pill, .header-right-cluster .header-icon-btn'));
+      if (topRow.length) rows.push(topRow);
+
+      const hero = document.getElementById('heroInfocenter');
+      if (hero && getComputedStyle(hero).display !== 'none') {
+        const heroBtns = Array.from(hero.querySelectorAll('.primary-action-btn, .secondary-action-btn, .arrow-btn'));
+        if (heroBtns.length) rows.push(heroBtns);
+      }
+
+      const decks = document.getElementById('lowerDecks');
+      if (decks) {
+        // Filter bar row (on Games tab)
+        const filters = Array.from(decks.querySelectorAll('.filter-chip'));
+        if (filters.length) rows.push(filters);
+
+        // Each horizontal shelf row (.tiles-row)
+        decks.querySelectorAll('.tiles-row').forEach(shelf => {
+          const items = Array.from(shelf.querySelectorAll('.game-card, .hb-tile'));
+          if (items.length) rows.push(items);
+        });
+
+        // Utility grids (Install / System)
+        const utilItems = Array.from(decks.querySelectorAll('.lan-game-card, .sys-tile, .drop-zone, .deck-action-btn')).filter(el => !el.closest('.deck-header') || activePage === 'install');
+        if (activePage === 'install' || activePage === 'system') {
+          const focusables = Array.from(decks.querySelectorAll('button, a, .drop-zone')).filter(el => el.offsetParent !== null);
+          if (focusables.length) rows.push(focusables);
+        }
+      }
+      return rows;
+    }
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      const modalOpen = document.getElementById('installModal').classList.contains('active');
+
+      if (k === 'escape' || k === 'backspace') {
+        if (modalOpen) { closeInstallModal(); return; }
+        if (activePage !== 'home') { switchPage('home'); return; }
+        return;
+      }
+      if (k === 'i' || k === '-') {
+        modalOpen ? closeInstallModal() : openInstallModal();
+        return;
+      }
+      if (modalOpen) return;
+
+      if (k === 'q' || k === '[') {
+        e.preventDefault();
+        switchPage(pageOrder[(pageOrder.indexOf(activePage) - 1 + pageOrder.length) % pageOrder.length]);
+        return;
+      }
+      if (k === 'e' || k === ']') {
+        e.preventDefault();
+        switchPage(pageOrder[(pageOrder.indexOf(activePage) + 1) % pageOrder.length]);
+        return;
+      }
+
+      const isUp = e.key === 'ArrowUp';
+      const isDown = e.key === 'ArrowDown';
+      const isLeft = e.key === 'ArrowLeft';
+      const isRight = e.key === 'ArrowRight';
+      const isEnter = e.key === 'Enter';
+
+      if (!isUp && !isDown && !isLeft && !isRight && !isEnter) return;
+
+      const cur = document.activeElement;
+      if (isEnter) {
+        if (cur && cur !== document.body) {
+          e.preventDefault();
+          cur.click();
+        }
+        return;
+      }
+
+      const rows = getNavRows();
+      if (!rows.length) return;
+
+      let rIdx = -1, cIdx = -1;
+      for (let r = 0; r < rows.length; r++) {
+        const idx = rows[r].indexOf(cur);
+        if (idx !== -1) { rIdx = r; cIdx = idx; break; }
+      }
+
+      e.preventDefault();
+      if (rIdx === -1) {
+        // Default initial focus to first game card or first item below hero
+        const defaultRow = rows.length > 2 ? rows[2] : rows[0];
+        focusAndScroll(defaultRow[0]);
+        return;
+      }
+
+      if (isLeft) {
+        const nextC = Math.max(0, cIdx - 1);
+        focusAndScroll(rows[rIdx][nextC]);
+      } else if (isRight) {
+        const nextC = Math.min(rows[rIdx].length - 1, cIdx + 1);
+        focusAndScroll(rows[rIdx][nextC]);
+      } else if (isDown) {
+        const nextR = Math.min(rows.length - 1, rIdx + 1);
+        const nextC = Math.min(cIdx, rows[nextR].length - 1);
+        focusAndScroll(rows[nextR][nextC]);
+      } else if (isUp) {
+        const nextR = Math.max(0, rIdx - 1);
+        const nextC = Math.min(cIdx, rows[nextR].length - 1);
+        focusAndScroll(rows[nextR][nextC]);
+      }
+    });
+
+    updateHeaderInstallPill();
+    switchPage('home');
+    // Put initial focus cleanly on the first game card so ArrowUp/Down/Left/Right work immediately
+    setTimeout(() => {
+      const firstCard = document.querySelector('#gamesShelf .game-card');
+      if (firstCard) firstCard.focus({ preventScroll: true });
+    }, 60);
+  </script>
+</body>
+</html>

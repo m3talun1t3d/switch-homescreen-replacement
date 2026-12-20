@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>m3talun1t3d — LAN Web Installer (PC / Phone Browser)</title>
+<style>
+  :root {
+    --bg: #05070c;
+    --card: #0e1320;
+    --border: rgba(255, 255, 255, 0.11);
+    --gold: #f59e0b;
+    --cyan: #38bdf8;
+    --emerald: #10b981;
+    --text: #ffffff;
+    --muted: rgba(248, 250, 252, 0.68);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(circle at 20% 0%, #10192e 0%, var(--bg) 58%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    padding: 28px 24px 48px;
+  }
+
+  .wrap {
+    max-width: 980px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    background: rgba(14, 19, 32, 0.86);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 16px 22px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .brand img { width: 42px; height: 42px; filter: drop-shadow(0 0 12px rgba(245,158,11,0.5)); }
+
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 24px;
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #34d399;
+    font-size: 13px;
+    font-weight: 850;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 20px;
+  }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: rgba(14, 19, 32, 0.90);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+  }
+
+  .dropzone {
+    border: 2px dashed rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.06);
+    border-radius: 16px;
+    padding: 36px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .dropzone:hover, .dropzone.drag {
+    border-color: var(--gold);
+    background: rgba(245, 158, 11, 0.14);
+    transform: translateY(-2px);
+  }
+
+  .btn-gold {
+    background: var(--gold);
+    color: #05070c;
+    border: none;
+    padding: 11px 22px;
+    border-radius: 26px;
+    font-size: 14px;
+    font-weight: 900;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn-gold:hover { filter: brightness(1.1); transform: scale(1.03); }
+
+  .btn-ghost {
+    background: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+    border: 1px solid var(--border);
+    padding: 10px 18px;
+    border-radius: 26px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn-ghost:hover { background: #ffffff; color: #05070c; }
+
+  .input-row {
+    display: flex;
+    gap: 8px;
+  }
+  .input-row input {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 11px 14px;
+    color: #fff;
+    font-size: 13.5px;
+    outline: none;
+  }
+  .input-row input:focus { border-color: var(--cyan); }
+
+  .dest-pills {
+    display: flex;
+    gap: 8px;
+  }
+  .dest-pill {
+    flex: 1;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    text-align: center;
+  }
+  .dest-pill.active {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: var(--cyan);
+    color: #ffffff;
+  }
+
+  .transfer-item {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .transfer-item.active { border-color: rgba(56, 189, 248, 0.55); background: rgba(14, 165, 233, 0.08); }
+
+  .bar { height: 7px; background: rgba(255,255,255,0.12); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--gold)); transition: width 0.3s ease; }
+
+  .storage-track { height: 9px; background: rgba(255,255,255,0.1); border-radius: 6px; overflow: hidden; }
+  .storage-fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--gold)); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div class="brand">
+        <img src="assets/logo_trans.png" alt="m3talun1t3d">
+        <div>
+          <div style="font-size:19px;font-weight:900;">m3talun1t3d — Web Game Installer</div>
+          <div style="font-size:12.5px;color:var(--muted);">Hosted directly by your Nintendo Switch at <strong style="color:var(--cyan);">http://192.168.0.142:8080</strong></div>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="status-badge">● Switch Connected on Wi-Fi</span>
+        <a href="monolith-cinema.html" class="btn-ghost">← Back to Switch UI</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT: UPLOAD & URL PUSH -->
+      <div class="card">
+        <h2 style="font-size:17px;font-weight:900;">Send Games to Your Switch</h2>
+        <p style="font-size:13px;color:var(--muted);line-height:1.45;">
+          Drag game files from your PC, Mac, or phone straight into the box below. Your Switch installs them silently in the background — no USB cable or external installer app required.
+        </p>
+
+        <div>
+          <div style="font-size:11.5px;font-weight:850;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:7px;">Install Destination</div>
+          <div class="dest-pills">
+            <button class="dest-pill active" id="destSd" onclick="setDest('sd')">microSD Card (148.6 GB free)</button>
+            <button class="dest-pill" id="destNand" onclick="setDest('nand')">Console Storage (14.2 GB free)</button>
+          </div>
+        </div>
+
+        <div class="dropzone" id="dropzone"
+             onclick="document.getElementById('fileInput').click()"
+             ondragover="event.preventDefault(); this.classList.add('drag');"
+             ondragleave="this.classList.remove('drag');"
+             ondrop="event.preventDefault(); this.classList.remove('drag'); queueFiles(event.dataTransfer.files);">
+          <div style="font-size:34px;margin-bottom:8px;">⬆</div>
+          <div style="font-size:16px;font-weight:900;">Drop Game Files Here</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:4px;">or click to browse your computer (supports multiple files at once)</div>
+          <div style="margin-top:16px;">
+            <button type="button" class="btn-gold">Choose Files</button>
+          </div>
+        </div>
+        <input type="file" id="fileInput" multiple style="display:none;" onchange="queueFiles(this.files)">
+
+        <div style="border-top:1px solid var(--border);padding-top:14px;">
+          <div style="font-size:12px;font-weight:850;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Or Pull From Home Server / NAS URL</div>
+          <div class="input-row">
+            <input type="text" id="urlInput" placeholder="http://192.168.0.100/switch-games/Pikmin_4.nsz" value="http://192.168.0.100/switch-games/Super_Mario_Bros_Wonder.nsz">
+            <button class="btn-gold" onclick="queueUrl()">Send to Switch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: LIVE QUEUE & STORAGE -->
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2 style="font-size:17px;font-weight:900;">Live Switch Install Queue</h2>
+          <button class="btn-ghost" style="padding:6px 12px;font-size:12px;" onclick="installer.installFromNetwork('mario-wonder', 'Web Upload')">＋ Test Sample</button>
+        </div>
+
+        <div id="queueList" style="display:flex;flex-direction:column;gap:10px;flex:1;"></div>
+
+        <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;">
+            <span>microSD Card Space</span>
+            <span id="sdSpaceText" style="color:var(--cyan);">148.6 GB free of 512 GB</span>
+          </div>
+          <div class="storage-track"><div class="storage-fill" id="sdBar" style="width:71%"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="shared-data.js"></script>
+  <script>
+    const { installer, showToast } = window.MonolithNX;
+    let dest = 'sd';
+
+    function setDest(d) {
+      dest = d;
+      document.getElementById('destSd').classList.toggle('active', d === 'sd');
+      document.getElementById('destNand').classList.toggle('active', d === 'nand');
+      showToast(`Install destination: ${d === 'sd' ? 'microSD Card' : 'Console Storage'}`, '#38bdf8');
+    }
+
+    function queueFiles(files) {
+      if (!files || !files.length) return;
+      Array.from(files).forEach(f => installer.installCustomFile(f.name, f.size));
+    }
+
+    function queueUrl() {
+      const val = document.getElementById('urlInput').value.trim();
+      if (!val) return;
+      const name = decodeURIComponent(val.split('/').pop() || 'Network Game');
+      installer.installCustomFile(name, 3.8 * 1024 * 1024 * 1024);
+    }
+
+    function renderQueue() {
+      const el = document.getElementById('queueList');
+      const sdPct = Math.round(((installer.sdTotalGB - installer.sdFreeGB) / installer.sdTotalGB) * 100);
+      document.getElementById('sdSpaceText').textContent = `${installer.sdFreeGB} GB free of ${installer.sdTotalGB} GB`;
+      document.getElementById('sdBar').style.width = `${sdPct}%`;
+
+      el.innerHTML = installer.jobs.map(j => `
+        <div class="transfer-item ${j.status === 'active' ? 'active' : ''}">
+          <div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:850;gap:10px;">
+            <span>${j.title}</span>
+            <span style="color:${j.status === 'done' ? '#34d399' : '#38bdf8'};">
+              ${j.status === 'done' ? '✓ Ready on Switch' : `${Math.round(j.progress)}% • ${j.speedMBs} MB/s`}
+            </span>
+          </div>
+          <div class="bar"><div class="fill" style="width:${j.progress}%"></div></div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);">
+            <span>${j.stage}</span>
+            <span>${j.sizeGB.toFixed(1)} GB</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    installer.subscribe((eng, evt) => {
+      renderQueue();
+      if (evt && evt.msg && evt.type !== 'tick') showToast(evt.msg, evt.type === 'installed' ? '#10b981' : '#38bdf8');
+    });
+
+    renderQueue();
+  </script>
+</body>
+</html>

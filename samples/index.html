@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>m3talun1t3d — Switch Home Screen & LAN Installer Preview</title>
+<style>
+  :root {
+    --bg: #05070c;
+    --surface: #0e121d;
+    --border: rgba(255, 255, 255, 0.11);
+    --gold: #f59e0b;
+    --cyan: #38bdf8;
+    --text: #ffffff;
+    --muted: rgba(248, 250, 252, 0.68);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    overflow: hidden;
+  }
+
+  .gallery-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  .top-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 24px;
+    background: rgba(10, 14, 24, 0.96);
+    border-bottom: 1px solid var(--border);
+    gap: 16px;
+    flex-wrap: wrap;
+    z-index: 20;
+  }
+
+  .title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .title-wrap img { width: 34px; height: 34px; filter: drop-shadow(0 0 10px rgba(245,158,11,0.5)); }
+
+  .sample-tabs {
+    display: flex;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.04);
+    padding: 4px;
+    border-radius: 30px;
+    border: 1px solid var(--border);
+  }
+
+  .s-tab {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 8px 16px;
+    border-radius: 24px;
+    font-size: 13.5px;
+    font-weight: 850;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .s-tab.active {
+    background: #ffffff;
+    color: #05070c;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  }
+  .s-tab:hover:not(.active) { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ctrl-btn {
+    padding: 7px 13px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.05);
+    color: #e2e8f0;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 0.15s ease;
+  }
+  .ctrl-btn.active, .ctrl-btn:hover {
+    background: var(--gold);
+    color: #05070c;
+    border-color: var(--gold);
+  }
+
+  .info-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 9px 24px;
+    background: rgba(14, 18, 29, 0.85);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 13px;
+    color: var(--muted);
+    gap: 16px;
+  }
+  .info-banner strong { color: #ffffff; }
+
+  .stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    background: radial-gradient(circle at 50% 0%, #111827 0%, #05070c 72%);
+    overflow: hidden;
+  }
+
+  .frame-wrap {
+    width: 100%;
+    height: 100%;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.85);
+    transition: all 0.25s ease;
+    position: relative;
+    background: #05070c;
+  }
+
+  .frame-wrap.handheld {
+    width: min(1280px, 92vw);
+    aspect-ratio: 16 / 9;
+    height: auto;
+    max-height: 100%;
+    border: 14px solid #12151f;
+    border-left: 56px solid #00b8e6;
+    border-right: 56px solid #ff4554;
+    border-radius: 36px;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.92), inset 0 0 0 2px rgba(255,255,255,0.12);
+  }
+
+  iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: block;
+    background: #05070c;
+  }
+</style>
+</head>
+<body>
+  <div class="gallery-shell">
+    <header class="top-strip">
+      <div class="title-wrap">
+        <img src="assets/logo_trans.png" alt="m3talun1t3d">
+        <div>
+          <div style="font-size:15px;font-weight:900;letter-spacing:0.3px;">m3talun1t3d LAUNCHER — SWITCH QLAUNCH</div>
+          <div style="font-size:11px;color:var(--gold);font-weight:800;">Smart TV Switch Home Screen Replacement • Built-In Wi-Fi &amp; LAN Installer</div>
+        </div>
+      </div>
+
+      <nav class="sample-tabs">
+        <button class="s-tab active" data-id="cinema" onclick="loadSample('cinema')">★ Switch Home (Monolith Cinema)</button>
+        <button class="s-tab" data-id="web" onclick="loadSample('web')">🌐 Companion LAN Web Uploader</button>
+      </nav>
+
+      <div class="controls">
+        <button class="ctrl-btn active" id="btnTv" onclick="setViewport('tv')">📺 TV Fullscreen</button>
+        <button class="ctrl-btn" id="btnHandheld" onclick="setViewport('handheld')">🎮 Switch Handheld (720p)</button>
+        <a class="ctrl-btn" id="btnDirect" href="monolith-cinema.html" target="_blank">↗ Open Standalone</a>
+      </div>
+    </header>
+
+    <div class="info-banner">
+      <div id="sampleDesc">
+        <strong>Monolith Cinema (Final Direction):</strong> Clean, consumer-friendly Smart TV layout across Home, Games, and Homebrew — auto-cycling game artwork backdrop, top-right Switch System Settings gear, and built-in Wi-Fi/LAN installer with zero third-party Russian apps.
+      </div>
+      <div style="white-space:nowrap;color:var(--cyan);font-weight:800;">Controls: Arrow keys, Q / E (L/R tabs), I (Quick Install)</div>
+    </div>
+
+    <main class="stage">
+      <div class="frame-wrap" id="frameWrap">
+        <iframe id="previewFrame" src="monolith-cinema.html" title="Switch Frontend Preview"></iframe>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const SAMPLES = {
+      cinema: {
+        file: 'monolith-cinema.html',
+        desc: '<strong>Monolith Cinema (Final Direction):</strong> Clean, consumer-friendly Smart TV layout across Home, Games, and Homebrew — auto-cycling game artwork backdrop, top-right Switch System Settings gear, and built-in Wi-Fi/LAN installer with zero third-party Russian apps.'
+      },
+      web: {
+        file: 'web-installer.html',
+        desc: '<strong>Companion LAN Web Uploader (http://&lt;switch-ip&gt;:8080):</strong> Hosted directly by your Switch qlaunch/background service so you can open it on any PC or phone browser on your Wi-Fi and drag-and-drop games straight to your Switch.'
+      }
+    };
+
+    function loadSample(id) {
+      const cfg = SAMPLES[id];
+      if (!cfg) return;
+      document.querySelectorAll('.s-tab').forEach(b => b.classList.toggle('active', b.dataset.id === id));
+      document.getElementById('previewFrame').src = cfg.file;
+      document.getElementById('btnDirect').href = cfg.file;
+      document.getElementById('sampleDesc').innerHTML = cfg.desc;
+      if (id === 'web') setViewport('tv');
+    }
+
+    function setViewport(mode) {
+      document.getElementById('btnTv').classList.toggle('active', mode === 'tv');
+      document.getElementById('btnHandheld').classList.toggle('active', mode === 'handheld');
+      document.getElementById('frameWrap').classList.toggle('handheld', mode === 'handheld');
+    }
+  </script>
+</body>
+</html>

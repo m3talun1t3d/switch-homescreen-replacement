@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Monolith NX — Sample 2: Monolith Blade (Console Ribbon)</title>
+<style>
+  :root {
+    --bg-dark: #05070c;
+    --surface: rgba(14, 18, 29, 0.86);
+    --border: rgba(255, 255, 255, 0.11);
+    --gold: #f59e0b;
+    --cyan: #38bdf8;
+    --purple: #c084fc;
+    --emerald: #10b981;
+    --switch-red: #e60012;
+    --text: #ffffff;
+    --muted: rgba(248, 250, 252, 0.68);
+    --dim: rgba(248, 250, 252, 0.44);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  *:focus { outline: none !important; }
+
+  html, body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--bg-dark);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Display', sans-serif;
+    user-select: none;
+  }
+
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    background-size: cover;
+    background-position: center;
+    transform: scale(1.04);
+    filter: blur(2px) saturate(1.15);
+    transition: background-image 0.35s ease;
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    background:
+      radial-gradient(circle at 75% 25%, rgba(5, 7, 12, 0.28) 0%, rgba(5, 7, 12, 0.88) 70%, #05070c 100%),
+      linear-gradient(180deg, rgba(5, 7, 12, 0.78) 0%, rgba(5, 7, 12, 0.38) 38%, rgba(5, 7, 12, 0.92) 76%, #05070c 100%);
+  }
+
+  .shell {
+    position: relative;
+    z-index: 10;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: clamp(16px, 2vh, 26px) clamp(26px, 3vw, 52px) clamp(14px, 1.8vh, 22px);
+    gap: 12px;
+  }
+
+  /* TOP FLOATING BAR */
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .profile-cluster {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 6px 16px 6px 8px;
+    border-radius: 36px;
+    backdrop-filter: blur(12px);
+  }
+
+  .profile-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #1e293b, #05070c);
+    border: 2px solid var(--gold);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+  }
+  .profile-avatar img { width: 100%; height: 100%; object-fit: contain; }
+
+  .mode-switch {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 5px 8px;
+    border-radius: 32px;
+    backdrop-filter: blur(12px);
+  }
+
+  .mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: clamp(13px, 1vw, 16px);
+    font-weight: 850;
+    padding: 8px 20px;
+    border-radius: 26px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .mode-btn.active { background: #ffffff; color: #05070c; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+  .mode-btn:hover, .mode-btn:focus { color: #ffffff; background: rgba(255, 255, 255, 0.18); }
+  .mode-btn.active:hover, .mode-btn.active:focus { background: #ffffff; color: #05070c; box-shadow: 0 0 0 3px rgba(255,255,255,0.6); }
+
+  .telemetry-cluster {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .dbi-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    background: rgba(14, 165, 233, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #e0f2fe;
+    padding: 8px 16px;
+    border-radius: 28px;
+    font-size: 13px;
+    font-weight: 850;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .dbi-chip:hover, .dbi-chip:focus {
+    background: #ffffff;
+    color: #05070c;
+    border-color: #ffffff;
+    transform: scale(1.04);
+  }
+
+  .ring-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2.5px solid var(--cyan);
+    border-top-color: transparent;
+    animation: spin 1s linear infinite;
+  }
+  .ring-dot.idle {
+    animation: none;
+    border-color: var(--emerald);
+    background: var(--emerald);
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .stat-capsule {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    border-radius: 28px;
+    font-size: 13px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  /* HERO FEATURE STAGE */
+  .hero-stage {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: clamp(20px, 2.6vw, 38px);
+    max-width: 1120px;
+    margin: auto 0;
+  }
+
+  .hero-medallion {
+    width: clamp(136px, 13vw, 194px);
+    height: clamp(136px, 13vw, 194px);
+    border-radius: 28px;
+    overflow: hidden;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 36px rgba(245, 158, 11, 0.18);
+    flex-shrink: 0;
+    background: #0e121d;
+  }
+  .hero-medallion img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .eyebrow-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .eyebrow-pill {
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    padding: 5px 14px;
+    border-radius: 20px;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fcd34d;
+  }
+
+  .tid-tag {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 5px 11px;
+    border-radius: 16px;
+  }
+
+  .hero-title {
+    font-size: clamp(28px, 3.2vw, 50px);
+    font-weight: 900;
+    letter-spacing: -0.6px;
+    line-height: 1.06;
+    text-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
+  }
+
+  .hero-specs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--muted);
+  }
+
+  .chip {
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    font-size: 12.5px;
+  }
+
+  .hero-desc {
+    font-size: clamp(14px, 1.08vw, 17px);
+    color: rgba(255, 255, 255, 0.86);
+    line-height: 1.45;
+    max-width: 700px;
+  }
+
+  .hero-cta-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+  }
+
+  .btn-play {
+    background: #ffffff;
+    color: #05070c;
+    border: none;
+    padding: 13px 32px;
+    border-radius: 36px;
+    font-size: 16.5px;
+    font-weight: 900;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    transition: all 0.16s ease;
+  }
+  .btn-play:hover, .btn-play:focus {
+    background: var(--gold);
+    transform: scale(1.06);
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.5), 0 10px 26px rgba(0, 0, 0, 0.7);
+  }
+
+  .btn-ghost {
+    background: rgba(14, 18, 29, 0.82);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    padding: 12px 22px;
+    border-radius: 36px;
+    font-size: 14.5px;
+    font-weight: 850;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .btn-ghost:hover, .btn-ghost:focus {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: #ffffff;
+    transform: scale(1.05);
+  }
+
+  /* SWITCH NATIVE SQUARE ICON RIBBON */
+  .ribbon-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .ribbon-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 850;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .square-ribbon {
+    display: flex;
+    gap: clamp(12px, 1.3vw, 18px);
+    overflow-x: auto;
+    padding: 16px 12px 18px;
+    margin: -16px -12px -18px;
+    scroll-behavior: smooth;
+  }
+  .square-ribbon::-webkit-scrollbar { display: none; }
+
+  .sq-tile {
+    width: clamp(132px, 11vw, 168px);
+    height: clamp(132px, 11vw, 168px);
+    border-radius: 22px;
+    overflow: hidden;
+    flex-shrink: 0;
+    position: relative;
+    cursor: pointer;
+    border: 2px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, border-color 0.18s ease;
+    background: #0e121d;
+  }
+  .sq-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .sq-tile.active, .sq-tile:hover, .sq-tile:focus {
+    transform: translateY(-7px) scale(1.07);
+    border-color: #ffffff;
+    box-shadow: 0 0 0 3px #ffffff, 0 0 28px rgba(245, 158, 11, 0.45), 0 18px 34px rgba(0, 0, 0, 0.85);
+    z-index: 20;
+  }
+
+  .sq-tile .badge-corner {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: rgba(5, 7, 12, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    font-size: 10px;
+    font-weight: 900;
+    padding: 2px 7px;
+    border-radius: 8px;
+    color: var(--cyan);
+  }
+
+  /* FLOATING CONSOLE QUICK DOCK */
+  .bottom-dock-wrap {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .floating-dock {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(12, 16, 26, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 8px 12px;
+    border-radius: 40px;
+    backdrop-filter: blur(16px);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7);
+  }
+
+  .dock-orb {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px;
+    border-radius: 28px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    font-size: 13px;
+    font-weight: 850;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .dock-orb:hover, .dock-orb:focus {
+    background: #ffffff;
+    color: #05070c;
+    transform: translateY(-2px) scale(1.05);
+    box-shadow: 0 0 18px rgba(255, 255, 255, 0.35);
+  }
+  .dock-orb.accent {
+    background: rgba(245, 158, 11, 0.15);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+  }
+  .dock-orb.accent:hover, .dock-orb.accent:focus {
+    background: var(--gold);
+    color: #05070c;
+  }
+
+  .glyphs {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--dim);
+  }
+  .cap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 900;
+    margin-right: 4px;
+  }
+
+  /* OVERLAY DRAWER FOR DBI / HEKATE */
+  .drawer-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 6, 11, 0.82);
+    backdrop-filter: blur(8px);
+    z-index: 100;
+    justify-content: flex-end;
+  }
+  .drawer-backdrop.open { display: flex; }
+
+  .side-drawer {
+    width: min(500px, 92vw);
+    height: 100%;
+    background: #0c101b;
+    border-left: 1px solid var(--gold);
+    padding: 26px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+    box-shadow: -20px 0 60px rgba(0, 0, 0, 0.85);
+  }
+
+  .drawer-card {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .prog-bar { height: 7px; border-radius: 4px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  .prog-fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--gold)); transition: width 0.35s ease; }
+</style>
+</head>
+<body>
+  <div class="backdrop" id="backdrop"></div>
+  <div class="scrim"></div>
+
+  <div class="shell">
+    <!-- TOP FLOATING BAR -->
+    <header class="top-bar">
+      <div class="profile-cluster" onclick="window.location.href='index.html'" style="cursor:pointer;" title="Back to Sample Gallery">
+        <div class="profile-avatar"><img src="assets/brand-logo.svg" alt="Monolith"></div>
+        <div>
+          <div style="font-size:14px;font-weight:900;line-height:1.1;">m3talun1t3d</div>
+          <div style="font-size:11px;font-weight:800;color:var(--gold);">EmuMMC • AMS 1.8.0</div>
+        </div>
+      </div>
+
+      <nav class="mode-switch">
+        <button class="mode-btn active" id="tabGames" onclick="setMode('games')" tabindex="0">Games</button>
+        <button class="mode-btn" id="tabHomebrew" onclick="setMode('homebrew')" tabindex="0">Homebrew</button>
+        <button class="mode-btn" id="tabAll" onclick="setMode('all')" tabindex="0">All Titles</button>
+      </nav>
+
+      <div class="telemetry-cluster">
+        <button class="dbi-chip" id="dbiChip" onclick="openDrawer('dbi')" tabindex="0">
+          <span class="ring-dot" id="dbiRing"></span>
+          <span id="dbiChipText">DBI MTP 64%</span>
+        </button>
+
+        <div class="stat-capsule">
+          <span style="color:#34d399;">41°C</span>
+          <span>📶</span>
+          <span>🔋 88%</span>
+          <strong id="clockText">9:40 PM</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- CENTER SPLIT HERO -->
+    <main class="hero-stage" id="heroStage"></main>
+
+    <!-- SWITCH-NATIVE SQUARE TILE RIBBON -->
+    <section class="ribbon-section">
+      <div class="ribbon-label">
+        <span id="ribbonTitle">INSTALLED TITLES — NATIVE 256×256 ICON RIBBON</span>
+        <span id="ribbonCount">8 TITLES • 148.6 GB FREE ON SD</span>
+      </div>
+      <div class="square-ribbon" id="squareRibbon"></div>
+    </section>
+
+    <!-- FLOATING BOTTOM CONSOLE DOCK -->
+    <footer class="bottom-dock-wrap">
+      <div class="floating-dock">
+        <button class="dock-orb accent" onclick="openDrawer('dbi')" tabindex="0">⬇ DBI Background MTP</button>
+        <button class="dock-orb" onclick="setMode('homebrew')" tabindex="0">🧩 Homebrew Menu</button>
+        <button class="dock-orb" onclick="showToast('Opening Horizon Album & Captures...', '#38bdf8')" tabindex="0">🖼 Album</button>
+        <button class="dock-orb" onclick="showToast('Controllers: Pro Controller + Joy-Con L/R Ready', '#c084fc')" tabindex="0">🎮 Controllers</button>
+        <button class="dock-orb" onclick="openDrawer('hekate')" tabindex="0">⚡ Hekate / Power</button>
+      </div>
+
+      <div class="glyphs">
+        <span><span class="cap">◀▶</span>Browse</span>
+        <span><span class="cap">A</span>Launch</span>
+        <span><span class="cap">Y</span>DBI Drawer</span>
+        <a href="index.html" style="color:var(--gold);text-decoration:none;font-weight:900;">SAMPLES ↗</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- RIGHT SLIDE-OVER DRAWER (DBI / HEKATE) -->
+  <div class="drawer-backdrop" id="drawerBackdrop" onclick="if(event.target===this) closeDrawer()">
+    <aside class="side-drawer" id="sideDrawer"></aside>
+  </div>
+
+  <script src="shared-data.js"></script>
+  <script>
+    const { GAMES, HOMEBREW, dbi, getClockString, showToast } = window.MonolithNX;
+
+    let mode = 'games'; // 'games' | 'homebrew' | 'all'
+    let currentIdx = 0;
+    let activeDrawer = null;
+
+    function getList() {
+      if (mode === 'games') return GAMES.map(g => ({ kind: 'game', data: g }));
+      if (mode === 'homebrew') return HOMEBREW.map(h => ({ kind: 'homebrew', data: h }));
+      return [
+        ...GAMES.map(g => ({ kind: 'game', data: g })),
+        ...HOMEBREW.map(h => ({ kind: 'homebrew', data: h }))
+      ];
+    }
+
+    function setMode(nextMode) {
+      mode = nextMode;
+      currentIdx = 0;
+      document.getElementById('tabGames').classList.toggle('active', mode === 'games');
+      document.getElementById('tabHomebrew').classList.toggle('active', mode === 'homebrew');
+      document.getElementById('tabAll').classList.toggle('active', mode === 'all');
+      renderAll();
+    }
+
+    function renderHero() {
+      const list = getList();
+      const entry = list[currentIdx] || list[0];
+      const bg = document.getElementById('backdrop');
+      const stage = document.getElementById('heroStage');
+
+      if (entry.kind === 'game') {
+        const g = entry.data;
+        bg.style.backgroundImage = `url("${g.backdrop}")`;
+        stage.innerHTML = `
+          <div class="hero-medallion"><img src="${g.icon}" alt="${g.short}"></div>
+          <div class="hero-copy">
+            <div class="eyebrow-row">
+              <span class="eyebrow-pill">${g.badge}</span>
+              <span class="tid-tag">TID ${g.id}</span>
+            </div>
+            <h1 class="hero-title">${g.title}</h1>
+            <div class="hero-specs">
+              <span class="chip">${g.version}</span>
+              <span class="chip">${g.size} • ${g.storage}</span>
+              <span class="chip" style="color:${g.perfColor};">${g.perf}</span>
+              <span class="chip">⏱ ${g.playtime}</span>
+              <span class="chip">${g.dlc}</span>
+            </div>
+            <p class="hero-desc">${g.overview}</p>
+            <div class="hero-cta-row">
+              <button class="btn-play" onclick="showToast('Launching ${g.short} via Atmosphere...', '#10b981')" tabindex="0">▶ Start Software</button>
+              <button class="btn-ghost" onclick="openDrawer('dbi')" tabindex="0">⬇ Manage / Update in DBI</button>
+              <button class="btn-ghost" onclick="showToast('JKSV: Save backed up to sdmc:/JKSV/${g.short}', '#38bdf8')" tabindex="0">💾 Backup Save</button>
+            </div>
+          </div>
+        `;
+      } else {
+        const h = entry.data;
+        bg.style.backgroundImage = `url("${h.backdrop}")`;
+        stage.innerHTML = `
+          <div class="hero-medallion" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,${h.color},#05070c);">
+            <div style="text-align:center;">
+              <div style="font-size:62px;">${h.icon}</div>
+              <div style="font-size:13px;font-weight:900;letter-spacing:1px;color:#fcd34d;margin-top:4px;">.NRO</div>
+            </div>
+          </div>
+          <div class="hero-copy">
+            <div class="eyebrow-row">
+              <span class="eyebrow-pill">★ HOMEBREW // ${h.category.toUpperCase()}</span>
+              <span class="tid-tag">${h.path}</span>
+            </div>
+            <h1 class="hero-title">${h.name}</h1>
+            <div class="hero-specs">
+              <span class="chip">${h.version}</span>
+              <span class="chip" style="color:var(--cyan);">${h.tag}</span>
+              <span class="chip">TITLE OVERRIDE RAM</span>
+            </div>
+            <p class="hero-desc">${h.desc}</p>
+            <div class="hero-cta-row">
+              <button class="btn-play" onclick="${h.id === 'hb-dbi' ? "openDrawer('dbi')" : `showToast('Launching ${h.name} (${h.path})...', '#f59e0b')`}" tabindex="0">▶ Launch Homebrew</button>
+              <button class="btn-ghost" onclick="showToast('Checking GitHub release for ${h.name}...', '#c084fc')" tabindex="0">↻ Check Update</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function renderRibbon() {
+      const list = getList();
+      const ribbon = document.getElementById('squareRibbon');
+      document.getElementById('ribbonTitle').textContent =
+        mode === 'games' ? 'INSTALLED GAMES — NATIVE 256×256 HORIZON ICON RIBBON' :
+        mode === 'homebrew' ? 'HOMEBREW CATALOG — SDMC:/SWITCH/*.NRO' :
+        'UNIFIED GAMES + HOMEBREW LIBRARY';
+      document.getElementById('ribbonCount').textContent = `${list.length} ITEMS • ${dbi.sdFreeGB} GB FREE ON SD`;
+
+      ribbon.innerHTML = list.map((entry, idx) => {
+        if (entry.kind === 'game') {
+          const g = entry.data;
+          return `
+            <div class="sq-tile ${idx === currentIdx ? 'active' : ''}" tabindex="0"
+                 onmouseenter="selectIdx(${idx})" onfocus="selectIdx(${idx})"
+                 onclick="showToast('Launching ${g.short}...', '#10b981')">
+              <img src="${g.icon}" alt="${g.short}">
+              <span class="badge-corner">${g.storage}</span>
+            </div>
+          `;
+        } else {
+          const h = entry.data;
+          return `
+            <div class="sq-tile ${idx === currentIdx ? 'active' : ''}" tabindex="0"
+                 style="background:linear-gradient(145deg,${h.color},#070a12);display:flex;flex-direction:column;justify-content:space-between;padding:14px;"
+                 onmouseenter="selectIdx(${idx})" onfocus="selectIdx(${idx})"
+                 onclick="${h.id === 'hb-dbi' ? "openDrawer('dbi')" : `showToast('Launching ${h.name}...', '#f59e0b')`}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:34px;">${h.icon}</span>
+                <span class="badge-corner" style="position:static;color:#fcd34d;">NRO</span>
+              </div>
+              <div>
+                <div style="font-size:15px;font-weight:900;line-height:1.15;">${h.name}</div>
+                <div style="font-size:11px;font-weight:750;color:rgba(255,255,255,0.72);margin-top:2px;">${h.tag}</div>
+              </div>
+            </div>
+          `;
+        }
+      }).join('');
+    }
+
+    function selectIdx(idx) {
+      if (idx === currentIdx) return;
+      currentIdx = idx;
+      renderHero();
+      document.querySelectorAll('.sq-tile').forEach((el, i) => el.classList.toggle('active', i === currentIdx));
+    }
+
+    function renderAll() {
+      renderHero();
+      renderRibbon();
+      updateDbiChip();
+    }
+
+    function updateDbiChip() {
+      const active = dbi.getActiveJob();
+      const ring = document.getElementById('dbiRing');
+      const txt = document.getElementById('dbiChipText');
+      if (!dbi.mtpEnabled) {
+        ring.className = 'ring-dot idle';
+        ring.style.background = '#64748b';
+        ring.style.borderColor = '#64748b';
+        txt.textContent = 'DBI Paused';
+      } else if (active) {
+        ring.className = 'ring-dot';
+        ring.style.background = 'transparent';
+        ring.style.borderColor = 'var(--cyan)';
+        ring.style.borderTopColor = 'transparent';
+        txt.textContent = `DBI ${Math.round(active.progress)}% • ${active.speedMBs} MB/s`;
+      } else {
+        ring.className = 'ring-dot idle';
+        ring.style.background = 'var(--emerald)';
+        ring.style.borderColor = 'var(--emerald)';
+        txt.textContent = 'DBI MTP Ready';
+      }
+    }
+
+    function openDrawer(type) {
+      activeDrawer = type;
+      renderDrawer();
+      document.getElementById('drawerBackdrop').classList.add('open');
+    }
+
+    function closeDrawer() {
+      activeDrawer = null;
+      document.getElementById('drawerBackdrop').classList.remove('open');
+    }
+
+    function renderDrawer() {
+      const el = document.getElementById('sideDrawer');
+      if (activeDrawer === 'dbi') {
+        el.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:20px;font-weight:900;">DBI Background Installer</div>
+              <div style="font-size:12px;color:var(--muted);">USB-C MTP Responder + HTTP Dropzone</div>
+            </div>
+            <button class="btn-ghost" style="padding:6px 14px;" onclick="closeDrawer()">✕</button>
+          </div>
+
+          <div class="drawer-card">
+            <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:850;">
+              <span>MTP Status</span>
+              <span style="color:${dbi.mtpEnabled ? '#34d399' : '#94a3b8'};">${dbi.mtpEnabled ? '● LISTENING (USB 3.0)' : '○ PAUSED'}</span>
+            </div>
+            <div style="font-size:12px;color:var(--muted);">microSD Free: <strong style="color:#fff;">${dbi.sdFreeGB} GB</strong> &nbsp;•&nbsp; EmuMMC NAND: <strong style="color:#fff;">${dbi.nandFreeGB} GB</strong></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+              <button class="btn-play" style="padding:9px 16px;font-size:13px;" onclick="dbi.queueSimulatedInstall()">＋ Simulate USB Drop</button>
+              <button class="btn-ghost" style="padding:9px 14px;font-size:12.5px;" onclick="dbi.toggleMtp()">${dbi.mtpEnabled ? 'Pause MTP' : 'Resume MTP'}</button>
+            </div>
+          </div>
+
+          <div style="font-size:12px;font-weight:850;letter-spacing:1.2px;color:var(--dim);text-transform:uppercase;">Live Install Queue</div>
+          ${dbi.jobs.map(j => `
+            <div class="drawer-card" style="${j.status === 'active' ? 'border-color:rgba(56,189,248,0.55);' : ''}">
+              <div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:850;">
+                <span>${j.title}</span>
+                <span style="color:${j.status === 'done' ? '#34d399' : '#38bdf8'};">${j.status === 'done' ? '✓ Done' : `${Math.round(j.progress)}%`}</span>
+              </div>
+              <div class="prog-bar"><div class="prog-fill" style="width:${j.progress}%"></div></div>
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);">
+                <span>${j.source} • ${j.stage}</span>
+                <span>${j.status === 'active' ? j.speedMBs + ' MB/s' : j.sizeGB + ' GB'}</span>
+              </div>
+            </div>
+          `).join('')}
+        `;
+      } else if (activeDrawer === 'hekate') {
+        el.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:20px;font-weight:900;">Hekate &amp; Atmosphere</div>
+              <div style="font-size:12px;color:var(--muted);">Bootloader, Payloads &amp; Power</div>
+            </div>
+            <button class="btn-ghost" style="padding:6px 14px;" onclick="closeDrawer()">✕</button>
+          </div>
+          <div class="drawer-card">
+            <div style="font-size:13px;font-weight:800;color:var(--gold);">Hekate v6.2.2 NYX • Atmosphere 1.8.0 (EmuMMC)</div>
+            <div style="font-size:12px;color:var(--muted);">CPU 1785 MHz • GPU 921 MHz • RAM 1600 MHz • Temp 41.2°C</div>
+          </div>
+          <button class="btn-play" style="width:100%;" onclick="showToast('Rebooting to Hekate NYX bootloader...', '#f59e0b')">⚡ Reboot to Hekate NYX</button>
+          <button class="btn-ghost" style="width:100%;" onclick="showToast('Warm-rebooting Atmosphere CFW...', '#38bdf8')">↻ Reboot Atmosphere (fusee.bin)</button>
+          <button class="btn-ghost" style="width:100%;" onclick="showToast('Booting Clean Stock SysNAND...', '#c084fc')">🛡 Reboot to Stock OFW</button>
+          <button class="btn-ghost" style="width:100%;" onclick="showToast('Entering Sleep Mode...', '#10b981')">🌙 Sleep Console</button>
+        `;
+      }
+    }
+
+    dbi.subscribe((daemon, evt) => {
+      updateDbiChip();
+      if (evt && evt.msg && evt.type !== 'tick') showToast(evt.msg, evt.type === 'installed' ? '#10b981' : '#38bdf8');
+      if (evt && evt.type === 'installed') {
+        currentIdx = 0;
+        renderAll();
+      }
+      if (activeDrawer === 'dbi') renderDrawer();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'escape' || k === 'backspace') { closeDrawer(); return; }
+      if (k === 'y' || k === 'i') { activeDrawer === 'dbi' ? closeDrawer() : openDrawer('dbi'); return; }
+      if (activeDrawer) return;
+      const list = getList();
+      if (e.key === 'ArrowRight') {
+        selectIdx((currentIdx + 1) % list.length);
+        document.querySelectorAll('.sq-tile')[currentIdx]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      } else if (e.key === 'ArrowLeft') {
+        selectIdx((currentIdx - 1 + list.length) % list.length);
+        document.querySelectorAll('.sq-tile')[currentIdx]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        const entry = list[currentIdx];
+        if (entry) showToast(`Launching ${entry.kind === 'game' ? entry.data.short : entry.data.name}...`, '#10b981');
+      }
+    });
+
+    setInterval(() => { document.getElementById('clockText').textContent = getClockString(); }, 10000);
+    document.getElementById('clockText').textContent = getClockString();
+    renderAll();
+  </script>
+</body>
+</html>

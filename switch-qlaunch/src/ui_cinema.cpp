@@ -1,0 +1,1826 @@
+#include "ui_cinema.hpp"
+#include "config.hpp"
+#include "sys_control.hpp"
+#include "titles.hpp"
+
+#include <SDL2/SDL_image.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+
+namespace monolith {
+
+static constexpr int SCREEN_W = 1280;
+static constexpr int SCREEN_H = 720;
+
+static constexpr SDL_Color COL_BG          = {5, 7, 12, 255};
+static constexpr SDL_Color COL_GLASS       = {12, 16, 26, 218};
+static constexpr SDL_Color COL_CARD        = {14, 18, 29, 232};
+static constexpr SDL_Color COL_BORDER      = {255, 255, 255, 32};
+static constexpr SDL_Color COL_BORDER_SOFT = {255, 255, 255, 22};
+static constexpr SDL_Color COL_WHITE       = {255, 255, 255, 255};
+static constexpr SDL_Color COL_WHITE_GLOW  = {255, 255, 255, 115};
+static constexpr SDL_Color COL_BLACK       = {5, 7, 12, 255};
+static constexpr SDL_Color COL_MUTED       = {226, 232, 240, 200};
+static constexpr SDL_Color COL_DIM         = {148, 163, 184, 155};
+static constexpr SDL_Color COL_GOLD        = {245, 158, 11, 255};
+static constexpr SDL_Color COL_GOLD_GLOW   = {245, 158, 11, 130};
+static constexpr SDL_Color COL_CYAN        = {56, 189, 248, 255};
+static constexpr SDL_Color COL_PURPLE      = {192, 132, 252, 255};
+static constexpr SDL_Color COL_EMERALD     = {16, 185, 129, 255};
+
+MonolithCinemaUI::~MonolithCinemaUI() {
+    shutdown();
+}
+
+bool MonolithCinemaUI::init() {
+    auto logStep = [](const char* msg) {
+        FILE* f = std::fopen("sdmc:/monolith/boot.log", "a");
+        if (f) { std::fprintf(f, "[m3tUI] %s\n", msg); std::fclose(f); }
+    };
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { logStep("SDL_Init FAILED"); return false; }
+    if ((IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG) & (IMG_INIT_JPG | IMG_INIT_PNG)) == 0) { logStep("IMG_Init FAILED"); return false; }
+    if (TTF_Init() != 0) { logStep("TTF_Init FAILED"); return false; }
+
+    m_window = SDL_CreateWindow("m3talun1t3d", 0, 0, SCREEN_W, SCREEN_H, SDL_WINDOW_FULLSCREEN);
+    if (!m_window) { logStep("SDL_CreateWindow FAILED"); return false; }
+    logStep("SDL_CreateWindow OK");
+
+    m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!m_renderer) {
+        logStep("SDL_CreateRenderer ACCEL FAILED, trying software");
+        m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_SOFTWARE);
+    }
+    if (!m_renderer) { logStep("SDL_CreateRenderer FAILED"); return false; }
+    logStep("SDL_CreateRenderer OK");
+    SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
+
+    m_gfx.init(m_renderer);
+    logStep("m_gfx.init OK");
+
+    // Load Nintendo Switch built-in shared standard font with crisp bold & regular weights
+    if (R_SUCCEEDED(plInitialize(PlServiceType_User)) &&
+        R_SUCCEEDED(plGetSharedFontByType(&m_sharedFontData, PlSharedFontType_Standard))) {
+        auto loadPt = [&](int pt, bool bold) -> TTF_Font* {
+            SDL_RWops* rw = SDL_RWFromConstMem(m_sharedFontData.address, static_cast<int>(m_sharedFontData.size));
+            TTF_Font* f = TTF_OpenFontRW(rw, 1, pt);
+            if (f && bold) TTF_SetFontStyle(f, TTF_STYLE_BOLD);
+            return f;
+        };
+        m_fontHero    = loadPt(40, true);
+        m_fontTitle   = loadPt(21, true);
+        m_fontBody    = loadPt(16, true);
+        m_fontBodyReg = loadPt(16, false);
+        m_fontSmall   = loadPt(14, true);
+        m_fontMicro   = loadPt(11, true);
+    }
+
+    loadAssetsAndData();
+    return true;
+}
+
+void MonolithCinemaUI::clearTextCache() {
+    for (auto& kv : m_textCache) {
+        if (kv.second.tex) SDL_DestroyTexture(kv.second.tex);
+    }
+    m_textCache.clear();
+}
+
+void MonolithCinemaUI::shutdown() {
+    m_lanCatalog.stop();
+    m_metaClient.stop();
+    m_installer.stop();
+    clearTextCache();
+    freeGameTextures(m_games);
+    freeHomebrewTextures(m_homebrew);
+    freeUserTextures(m_users);
+    m_gfx.shutdown();
+
+    if (m_fontHero)    { TTF_CloseFont(m_fontHero);    m_fontHero = nullptr; }
+    if (m_fontTitle)   { TTF_CloseFont(m_fontTitle);   m_fontTitle = nullptr; }
+    if (m_fontBody)    { TTF_CloseFont(m_fontBody);    m_fontBody = nullptr; }
+    if (m_fontBodyReg) { TTF_CloseFont(m_fontBodyReg); m_fontBodyReg = nullptr; }
+    if (m_fontSmall)   { TTF_CloseFont(m_fontSmall);   m_fontSmall = nullptr; }
+    if (m_fontMicro)   { TTF_CloseFont(m_fontMicro);   m_fontMicro = nullptr; }
+    plExit();
+
+    if (m_renderer) { SDL_DestroyRenderer(m_renderer); m_renderer = nullptr; }
+    if (m_window)   { SDL_DestroyWindow(m_window);     m_window = nullptr; }
+
+    TTF_Quit();
+    IMG_Quit();
+    SDL_Quit();
+}
+
+void MonolithCinemaUI::loadAssetsAndData() {
+    m_cfg = loadConfig();
+    m_sys = querySystemStatus();
+    reloadInstalledGames();
+    m_homebrew = scanHomebrewApps();
+    freeUserTextures(m_users);
+    m_users = scanUserProfiles(&m_lastUserIdx);
+    m_userPickerIdx = m_lastUserIdx;
+
+    m_installer.start(m_cfg.webUploadPort);
+    m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+}
+
+void MonolithCinemaUI::reloadInstalledGames() {
+    m_metaClient.stop();
+    m_curHeroTex = nullptr;
+    m_prevHeroTex = nullptr;
+    freeGameTextures(m_games);
+    m_games = scanInstalledGames(m_cfg);
+    m_inventory = scanInstalledInventory(m_games);
+    if (m_gameIdx >= static_cast<int>(m_games.size())) m_gameIdx = 0;
+    m_lanCatalog.recomputeStatuses(m_inventory);
+    m_metaClient.syncAsync(m_cfg.pcServerUrl, m_games, false);
+}
+
+void MonolithCinemaUI::ensureGameTextures(GameEntry& g) {
+    if (g.cardTex && g.heroTex && g.boxArtTex) return;
+
+    // Keep RAM lean: evict unused hero textures if too many are cached
+    int heroCount = 0;
+    for (const auto& item : m_games) {
+        if (item.heroTex) heroCount++;
+    }
+    if (heroCount > 12) {
+        for (auto& item : m_games) {
+            if (&item != &g && item.heroTex && item.heroTex != m_curHeroTex && item.heroTex != m_prevHeroTex) {
+                SDL_DestroyTexture(item.heroTex);
+                item.heroTex = nullptr;
+            }
+        }
+    }
+
+    SDL_Surface* iconSurf = nullptr;
+    if (!g.iconJpeg.empty()) {
+        SDL_RWops* rw = SDL_RWFromConstMem(g.iconJpeg.data(), static_cast<int>(g.iconJpeg.size()));
+        if (rw) iconSurf = IMG_Load_RW(rw, 1);
+    }
+
+    SDL_Surface* customSurf = nullptr;
+    if (!g.customArtPath.empty()) {
+        customSurf = IMG_Load(g.customArtPath.c_str());
+    }
+
+    SDL_Surface* boxSurf = nullptr;
+    if (!g.boxArtPath.empty()) {
+        boxSurf = IMG_Load(g.boxArtPath.c_str());
+    }
+
+    if (!g.cardTex) {
+        SDL_Surface* cardSrc = customSurf ? customSurf : (boxSurf ? boxSurf : iconSurf);
+        g.cardTex = m_gfx.createRoundedGameCard(cardSrc, g.accentColor, 232, 130, 16);
+    }
+    if (!g.heroTex) {
+        g.heroTex = m_gfx.createHeroBackdrop(boxSurf ? boxSurf : iconSurf, customSurf, g.accentColor);
+    }
+    if (!g.boxArtTex) {
+        SDL_Surface* coverSrc = boxSurf ? boxSurf : (iconSurf ? iconSurf : customSurf);
+        g.boxArtTex = m_gfx.createRoundedBoxArt(coverSrc, g.accentColor, 148, 148, 16);
+    }
+
+    if (iconSurf)   SDL_FreeSurface(iconSurf);
+    if (customSurf) SDL_FreeSurface(customSurf);
+    if (boxSurf)    SDL_FreeSurface(boxSurf);
+}
+
+void MonolithCinemaUI::ensureHomebrewTextures(HomebrewEntry& h) {
+    if (h.tileTex && h.heroTex) return;
+
+    SDL_Surface* iconSurf = nullptr;
+    if (!h.iconJpeg.empty()) {
+        SDL_RWops* rw = SDL_RWFromConstMem(h.iconJpeg.data(), static_cast<int>(h.iconJpeg.size()));
+        if (rw) iconSurf = IMG_Load_RW(rw, 1);
+    }
+
+    if (!h.tileTex) {
+        h.tileTex = m_gfx.createHomebrewTile(iconSurf, h.cardColor, 192, 96, 16);
+    }
+    if (!h.heroTex) {
+        h.heroTex = m_gfx.createHeroBackdrop(iconSurf, nullptr, h.cardColor);
+    }
+    if (iconSurf) SDL_FreeSurface(iconSurf);
+}
+
+void MonolithCinemaUI::ensureUserTexture(UserProfileEntry& u) {
+    if (u.avatarTex) return;
+    SDL_Surface* surf = nullptr;
+    if (!u.iconJpeg.empty()) {
+        SDL_RWops* rw = SDL_RWFromConstMem(u.iconJpeg.data(), static_cast<int>(u.iconJpeg.size()));
+        if (rw) surf = IMG_Load_RW(rw, 1);
+    }
+    u.avatarTex = m_gfx.createRoundedBoxArt(surf, u.accentColor, 136, 136, 26);
+    if (surf) SDL_FreeSurface(surf);
+}
+
+void MonolithCinemaUI::showToast(const std::string& msg, SDL_Color accent) {
+    m_toastMsg = msg;
+    m_toastColor = accent;
+    m_toastTimer = 3.2;
+}
+
+void MonolithCinemaUI::editPcServerAddress() {
+    std::string newUrl;
+    if (promptPcServerUrl(m_cfg.pcServerUrl, newUrl)) {
+        m_cfg.pcServerUrl = newUrl;
+        saveConfig(m_cfg);
+        m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+        m_metaClient.syncAsync(m_cfg.pcServerUrl, m_games, false);
+        showToast("PC Server saved: " + m_cfg.pcServerUrl, COL_EMERALD);
+    }
+}
+
+void MonolithCinemaUI::dispatchMenuCommand(MenuActionKind kind, u64 titleId, bool& running, u32 flags, const std::string& nroPath, AccountUid userUid) {
+#ifdef MONOLITH_MENU_APPLET
+    MenuCommand cmd {};
+    cmd.kind = kind;
+    cmd.titleId = titleId;
+    cmd.userUid = userUid;
+    cmd.flags = flags;
+    if (!nroPath.empty()) {
+        std::snprintf(cmd.nroPath, sizeof(cmd.nroPath), "%s", nroPath.c_str());
+    }
+    AppletStorage st {};
+    if (R_SUCCEEDED(appletCreateStorage(&st, sizeof(cmd)))) {
+        appletStorageWrite(&st, 0, &cmd, sizeof(cmd));
+        // Note: appletPushOutData automatically closes &st
+        appletPushOutData(&st);
+    }
+    running = false;
+#else
+    (void)flags;
+    (void)userUid;
+    switch (kind) {
+        case MenuActionKind::LaunchGame:      launchSwitchGame(titleId); break;
+        case MenuActionKind::LaunchHomebrew:  launchHomebrewNro(nroPath); running = false; break;
+        case MenuActionKind::LaunchHbMenu:    launchHomebrewNro("sdmc:/monolith/hbmenu_orig.nro"); running = false; break;
+        case MenuActionKind::OpenWifi:        openWifiSetupApplet(); m_sys = querySystemStatus(); break;
+        case MenuActionKind::OpenControllers: openControllersApplet(); break;
+        case MenuActionKind::OpenAlbum:       openAlbumApplet(); break;
+        case MenuActionKind::OpenProfile:     openUserProfileApplet(); break;
+        case MenuActionKind::RebootHekate:    rebootToHekate(); break;
+        case MenuActionKind::Reboot:          rebootConsole(); break;
+        case MenuActionKind::Sleep:           enterSleepMode(); break;
+        default: break;
+    }
+#endif
+}
+
+void MonolithCinemaUI::dispatchHomebrewLaunch(const std::string& nroPath, bool holdR, bool& running) {
+    u64 donorTid = m_games.empty() ? 0 : m_games[0].titleId;
+    u32 flags = holdR ? MENU_CMD_FLAG_HOLD_R : 0;
+    if (nroPath == "__HBMENU__") {
+        dispatchMenuCommand(MenuActionKind::LaunchHbMenu, donorTid, running, flags);
+    } else {
+        dispatchMenuCommand(MenuActionKind::LaunchHomebrew, donorTid, running, flags, nroPath);
+    }
+}
+
+void MonolithCinemaUI::requestLaunchGame(int gameIdx, bool holdR, bool& running) {
+    if (gameIdx < 0 || gameIdx >= static_cast<int>(m_games.size())) return;
+
+    // Holding R + A triggers Full-RAM hbmenu Title Takeover immediately without user picker delay
+    if (holdR) {
+        dispatchMenuCommand(MenuActionKind::LaunchGame, m_games[gameIdx].titleId, running, MENU_CMD_FLAG_HOLD_R);
+        return;
+    }
+
+    // Single-user Switch: launch straight in (just like stock "Skip Selection Screen")
+    if (m_users.size() <= 1) {
+        AccountUid uid = m_users.empty() ? AccountUid{} : m_users[0].uid;
+        if (accountUidIsValid(&uid)) saveLastSelectedUser(uid);
+        dispatchMenuCommand(MenuActionKind::LaunchGame, m_games[gameIdx].titleId, running, 0, "", uid);
+        return;
+    }
+
+    // Multiple users present: open sleek Monolith Cinema "Select a User" modal!
+    m_pendingGameIdx = gameIdx;
+    m_userPickerIdx = std::clamp(m_lastUserIdx, 0, static_cast<int>(m_users.size()) - 1);
+    m_userPickerOpen = true;
+    m_autoCycleSec = 0.0;
+}
+
+void MonolithCinemaUI::confirmUserPickerLaunch(int userIdx, bool holdR, bool& running) {
+    if (m_pendingGameIdx < 0 || m_pendingGameIdx >= static_cast<int>(m_games.size())) {
+        m_userPickerOpen = false;
+        return;
+    }
+    AccountUid uid {};
+    if (userIdx >= 0 && userIdx < static_cast<int>(m_users.size())) {
+        m_lastUserIdx = userIdx;
+        uid = m_users[userIdx].uid;
+        saveLastSelectedUser(uid);
+    }
+    m_userPickerOpen = false;
+    u32 flags = holdR ? MENU_CMD_FLAG_HOLD_R : 0;
+    dispatchMenuCommand(MenuActionKind::LaunchGame, m_games[m_pendingGameIdx].titleId, running, flags, "", uid);
+}
+
+std::vector<LanGameEntry> MonolithCinemaUI::getFilteredLanGames() const {
+    auto all = m_lanCatalog.games();
+    if (m_lanFilterIdx == 0) return all;
+    std::vector<LanGameEntry> out;
+    for (const auto& g : all) {
+        if (m_lanFilterIdx == 1 && g.state == LanInstallState::NotInstalled) out.push_back(g);
+        else if (m_lanFilterIdx == 2 && g.state == LanInstallState::UpdateAvailable) out.push_back(g);
+        else if (m_lanFilterIdx == 3 && g.state == LanInstallState::UpToDate) out.push_back(g);
+    }
+    return out;
+}
+
+int MonolithCinemaUI::measureText(const std::string& text, TTF_Font* font) {
+    if (!font || text.empty()) return 0;
+    int w = 0, h = 0;
+    TTF_SizeUTF8(font, text.c_str(), &w, &h);
+    return w;
+}
+
+void MonolithCinemaUI::drawText(const std::string& text, int x, int y, TTF_Font* font, SDL_Color c, int maxW, bool shadow) {
+    if (!font || text.empty()) return;
+
+    // FNV-1a cache key over (font ptr, maxW, raw text) — renders white glyph ONCE and tints on GPU!
+    uint64_t key = 1469598103934665603ULL;
+    auto mix = [&](uint64_t v) { key ^= v; key *= 1099511628211ULL; };
+    mix(reinterpret_cast<uintptr_t>(font));
+    mix(static_cast<uint64_t>(maxW));
+    for (unsigned char ch : text) mix(ch);
+
+    CachedTextTex entry {};
+    auto it = m_textCache.find(key);
+    if (it != m_textCache.end()) {
+        entry = it->second;
+    } else {
+        std::string clipped = text;
+        if (maxW > 0 && measureText(clipped, font) > maxW) {
+            while (clipped.size() > 4 && measureText(clipped + "...", font) > maxW) {
+                clipped.pop_back();
+            }
+            clipped += "...";
+        }
+        SDL_Surface* surf = TTF_RenderUTF8_Blended(font, clipped.c_str(), {255, 255, 255, 255});
+        if (!surf) return;
+        SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, surf);
+        if (!tex) { SDL_FreeSurface(surf); return; }
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        entry = { tex, surf->w, surf->h };
+        SDL_FreeSurface(surf);
+
+        if (m_textCache.size() >= 384) {
+            clearTextCache();
+        }
+        m_textCache[key] = entry;
+    }
+
+    if (!entry.tex) return;
+    if (shadow) {
+        SDL_SetTextureColorMod(entry.tex, 0, 0, 0);
+        SDL_SetTextureAlphaMod(entry.tex, 215);
+        SDL_Rect sdst {x + 2, y + 3, entry.w, entry.h};
+        SDL_RenderCopy(m_renderer, entry.tex, nullptr, &sdst);
+    }
+    SDL_SetTextureColorMod(entry.tex, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(entry.tex, c.a);
+    SDL_Rect dst {x, y, entry.w, entry.h};
+    SDL_RenderCopy(m_renderer, entry.tex, nullptr, &dst);
+}
+
+void MonolithCinemaUI::drawWrappedText(const std::string& text, int x, int y, TTF_Font* font, SDL_Color c, int maxW, int maxLines, int lineHeight, bool shadow) {
+    if (!font || text.empty() || maxLines <= 0) return;
+
+    std::vector<std::string> words;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == ' ' || text[i] == '\n' || text[i] == '\r' || text[i] == '\t')) ++i;
+        size_t start = i;
+        while (i < text.size() && text[i] != ' ' && text[i] != '\n' && text[i] != '\r' && text[i] != '\t') ++i;
+        if (i > start) words.push_back(text.substr(start, i - start));
+    }
+
+    std::vector<std::string> lines;
+    std::string cur;
+    size_t wIdx = 0;
+    while (wIdx < words.size() && static_cast<int>(lines.size()) < maxLines) {
+        std::string cand = cur.empty() ? words[wIdx] : (cur + " " + words[wIdx]);
+        if (measureText(cand, font) <= maxW || cur.empty()) {
+            cur = std::move(cand);
+            wIdx++;
+        } else {
+            lines.push_back(std::move(cur));
+            cur.clear();
+        }
+    }
+    if (!cur.empty() && static_cast<int>(lines.size()) < maxLines) {
+        lines.push_back(std::move(cur));
+    }
+
+    // Add ellipsis on the final line if there are remaining words
+    if (wIdx < words.size() && !lines.empty()) {
+        std::string& last = lines.back();
+        while (last.size() > 4 && measureText(last + "...", font) > maxW) {
+            size_t sp = last.rfind(' ');
+            if (sp != std::string::npos && sp > 0) last.resize(sp);
+            else last.pop_back();
+        }
+        while (!last.empty() && (last.back() == ',' || last.back() == '.' || last.back() == ';')) last.pop_back();
+        last += "...";
+    }
+
+    for (int ln = 0; ln < static_cast<int>(lines.size()); ++ln) {
+        drawText(lines[ln], x, y + ln * lineHeight, font, c, maxW, shadow);
+    }
+}
+
+void MonolithCinemaUI::renderBackdrop() {
+    SDL_Texture* desired = nullptr;
+    if (m_heroShowsHomebrew && !m_homebrew.empty()) {
+        auto& hb = m_homebrew[m_hbIdx % m_homebrew.size()];
+        ensureHomebrewTextures(hb);
+        desired = hb.heroTex;
+    } else if (!m_games.empty()) {
+        auto& g = m_games[m_gameIdx % m_games.size()];
+        ensureGameTextures(g);
+        desired = g.heroTex;
+    }
+
+    if (desired != m_curHeroTex) {
+        m_prevHeroTex = m_curHeroTex;
+        m_curHeroTex = desired;
+        m_heroFade = 0.0f;
+    }
+
+    SDL_Rect full {0, 0, SCREEN_W, SCREEN_H};
+    if (m_prevHeroTex && m_heroFade < 1.0f) {
+        SDL_SetTextureAlphaMod(m_prevHeroTex, 255);
+        SDL_RenderCopy(m_renderer, m_prevHeroTex, nullptr, &full);
+    }
+    if (m_curHeroTex) {
+        SDL_SetTextureBlendMode(m_curHeroTex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureAlphaMod(m_curHeroTex, static_cast<Uint8>(std::clamp(m_heroFade, 0.0f, 1.0f) * 255.0f));
+        SDL_RenderCopy(m_renderer, m_curHeroTex, nullptr, &full);
+    }
+
+    // Silky continuous 3-layer Monolith Cinema scrim
+    m_gfx.drawHeroScrim();
+}
+
+void MonolithCinemaUI::renderTopBar() {
+    // 1. Real m3talun1t3d metallic brand logo with warm amber-gold aura
+    m_gfx.drawBrandLogo(32, 12, 56);
+    m_hitRects.push_back({{24, 8, 72, 64}, TouchTarget::BrandLogo, 0});
+
+    // 2. Frosted Pill Nav Bar (Matches monolith-cinema.html!)
+    const char* labels[] = {"Home", "Games", "Homebrew", "Install", "System"};
+    int navX = 104, navY = 18, navW = 544, navH = 44;
+    m_gfx.drawRoundedBox(navX, navY, navW, navH, 22, COL_GLASS, COL_BORDER, 1);
+
+    // L Bumper cap
+    m_gfx.drawRoundedBox(navX + 8, navY + 11, 24, 22, 10, {255, 255, 255, 22}, COL_BORDER_SOFT, 1);
+    drawText("L", navX + 16, navY + 14, m_fontMicro, COL_MUTED);
+
+    int curX = navX + 38;
+    for (int i = 0; i < 5; ++i) {
+        bool active = (static_cast<int>(m_page) == i);
+        int pillW = (i == 2) ? 104 : 88;
+        if (active) {
+            m_gfx.drawRoundedBox(curX, navY + 5, pillW, 34, 17, COL_WHITE, {0,0,0,0}, 0, {0,0,0,110}, 6);
+            drawText(labels[i], curX + (pillW - measureText(labels[i], m_fontSmall)) / 2, navY + 12, m_fontSmall, COL_BLACK);
+        } else {
+            drawText(labels[i], curX + (pillW - measureText(labels[i], m_fontSmall)) / 2, navY + 12, m_fontSmall, COL_MUTED);
+        }
+        m_hitRects.push_back({{curX, navY, pillW, navH}, TouchTarget::NavTab, i});
+        curX += pillW + 4;
+    }
+
+    // R Bumper cap
+    m_gfx.drawRoundedBox(navX + navW - 32, navY + 11, 24, 22, 10, {255, 255, 255, 22}, COL_BORDER_SOFT, 1);
+    drawText("R", navX + navW - 24, navY + 14, m_fontMicro, COL_MUTED);
+
+    // 3. Top-Right Status Cluster (Clock + Settings Gear + Wi-Fi/Battery + Live Wi-Fi Install Pill)
+    int rightEdge = SCREEN_W - 38;
+
+    std::time_t now = std::time(nullptr);
+    char clkBuf[16] = "12:00 PM";
+    if (std::tm* lt = std::localtime(&now)) {
+        std::strftime(clkBuf, sizeof(clkBuf), "%I:%M %p", lt);
+        if (clkBuf[0] == '0') clkBuf[0] = ' ';
+    }
+    int clkW = measureText(clkBuf, m_fontTitle);
+    drawText(clkBuf, rightEdge - clkW, 27, m_fontTitle, COL_WHITE, 0, true);
+
+    // Settings Gear Button (matches geminiai / monolith-cinema.html)
+    int gearX = rightEdge - clkW - 52;
+    bool onSys = (m_page == PageId::System);
+    m_gfx.drawRoundedBox(gearX, 20, 40, 40, 12, onSys ? COL_WHITE : COL_GLASS, COL_BORDER, 1);
+    m_gfx.drawGearIcon(gearX + 20, 40, 22, onSys ? COL_BLACK : COL_MUTED);
+    m_hitRects.push_back({{gearX - 4, 16, 48, 48}, TouchTarget::SettingsGear, 0});
+
+    // Wi-Fi + Battery Pill
+    int metW = 128;
+    int metX = gearX - metW - 10;
+    m_gfx.drawRoundedBox(metX, 20, metW, 40, 20, COL_GLASS, COL_BORDER, 1);
+    m_gfx.drawGlowDot(metX + 18, 40, 4, m_sys.wifiConnected ? COL_EMERALD : COL_DIM);
+    std::string metStr = std::string(m_sys.wifiConnected ? "Wi-Fi  " : "Off  ") + std::to_string(m_sys.batteryPercent) + "%";
+    drawText(metStr, metX + 30, 31, m_fontSmall, COL_WHITE);
+    m_hitRects.push_back({{metX, 18, metW, 44}, TouchTarget::SettingsGear, 1});
+
+    // Live Background Wi-Fi Install Pill
+    InstallJob activeJob;
+    bool hasActive = m_installer.getActiveJob(activeJob);
+    std::string instLabel = hasActive
+        ? ("Installing " + activeJob.title.substr(0, 14) + " (" + std::to_string(static_cast<int>(activeJob.progress)) + "%)")
+        : (m_installer.isPaused() ? "Installer Paused" : "Wi-Fi Install Ready");
+
+    int instW = std::max(176, measureText(instLabel, m_fontSmall) + 42);
+    int instX = metX - instW - 10;
+    m_gfx.drawRoundedBox(instX, 20, instW, 40, 20,
+                         hasActive ? SDL_Color{14, 72, 115, 220} : COL_GLASS,
+                         hasActive ? COL_CYAN : COL_BORDER, 1,
+                         hasActive ? SDL_Color{56, 189, 248, 70} : SDL_Color{0,0,0,0}, hasActive ? 10 : 0);
+    m_gfx.drawGlowDot(instX + 18, 40, 5, hasActive ? COL_CYAN : (m_installer.isPaused() ? COL_DIM : COL_EMERALD));
+    drawText(instLabel, instX + 32, 31, m_fontSmall, COL_WHITE, instW - 42);
+    m_hitRects.push_back({{instX, 18, instW, 44}, TouchTarget::InstallStatusPill, 0});
+}
+
+void MonolithCinemaUI::renderHero() {
+    if (m_page == PageId::Install || m_page == PageId::System) return;
+
+    int x = 44;
+    int y = 84;
+
+    if (m_heroShowsHomebrew && !m_homebrew.empty()) {
+        auto& hb = m_homebrew[m_hbIdx % m_homebrew.size()];
+
+        // Category pill
+        m_gfx.drawRoundedBox(x, y, 166, 30, 15, {245, 158, 11, 42}, {245, 158, 11, 140}, 1);
+        drawText("★  HOMEBREW APP", x + 16, y + 8, m_fontMicro, COL_GOLD);
+
+        // Counter pill
+        char cnt[24];
+        std::snprintf(cnt, sizeof(cnt), "%02d / %02d", m_hbIdx + 1, static_cast<int>(m_homebrew.size()));
+        m_gfx.drawRoundedBox(x + 178, y, 76, 30, 15, COL_GLASS, COL_BORDER_SOFT, 1);
+        drawText(cnt, x + 194, y + 8, m_fontMicro, COL_MUTED);
+
+        drawText(hb.name, x, y + 40, m_fontHero, COL_WHITE, 780, true);
+        if (!hb.author.empty()) {
+            m_gfx.drawRoundedBox(x, y + 96, measureText(hb.author, m_fontMicro) + 22, 24, 7, {255, 255, 255, 26}, COL_BORDER, 1);
+            drawText(hb.author, x + 11, y + 101, m_fontMicro, COL_WHITE);
+        }
+        drawText(hb.description, x, y + 128, m_fontBodyReg, COL_MUTED, 740, true);
+
+        bool btnFocused = (m_focusRow == 0);
+        m_gfx.drawRoundedBox(x, y + 166, 204, 46, 23,
+                             btnFocused ? COL_GOLD : COL_WHITE,
+                             btnFocused ? COL_WHITE : SDL_Color{0,0,0,0}, btnFocused ? 2 : 0,
+                             btnFocused ? COL_GOLD_GLOW : SDL_Color{0,0,0,110}, btnFocused ? 14 : 8);
+        drawText("▶  Open App", x + 44, y + 179, m_fontBody, COL_BLACK);
+        m_hitRects.push_back({{x, y + 166, 204, 46}, TouchTarget::HeroPlay, 0});
+        return;
+    }
+
+    if (m_games.empty()) {
+        drawText("Welcome to m3talun1t3d", x, y + 40, m_fontHero, COL_WHITE, 820, true);
+        drawText("Press R to open the Install tab and browse your Home Network games.", x, y + 100, m_fontBodyReg, COL_MUTED, 760, true);
+        return;
+    }
+
+    auto& g = m_games[m_gameIdx % m_games.size()];
+    ensureGameTextures(g);
+
+    // Category pill (matches tri-badge)
+    SDL_Color bCol = g.favorite ? COL_GOLD : COL_CYAN;
+    std::string bTxt = g.favorite ? "★  FAVORITE GAME" : "★  IN YOUR LIBRARY";
+    int bW = measureText(bTxt, m_fontMicro) + 32;
+    m_gfx.drawRoundedBox(x, y, bW, 28, 14, {bCol.r, bCol.g, bCol.b, 42}, {bCol.r, bCol.g, bCol.b, 130}, 1);
+    drawText(bTxt, x + 16, y + 7, m_fontMicro, bCol);
+
+    // Auto-cycle counter + smooth gold progress bar pill
+    int tX = x + bW + 12;
+    char cnt[24];
+    std::snprintf(cnt, sizeof(cnt), "%02d / %02d", m_gameIdx + 1, static_cast<int>(m_games.size()));
+    m_gfx.drawRoundedBox(tX, y, 132, 28, 14, COL_GLASS, COL_BORDER_SOFT, 1);
+    drawText(cnt, tX + 14, y + 7, m_fontMicro, COL_MUTED);
+    m_gfx.drawRoundedBox(tX + 74, y + 12, 44, 5, 2, {255, 255, 255, 48});
+    int fillW = std::max(4, static_cast<int>(44.0 * std::min(1.0, m_autoCycleSec / 9.0)));
+    m_gfx.drawRoundedBox(tX + 74, y + 12, fillW, 5, 2, COL_GOLD);
+
+    // Cinema Hero Title
+    drawText(g.name, x, y + 34, m_fontHero, COL_WHITE, 790, true);
+
+    // Rich Metadata Chips Row (Publisher, Genre, Release Year, Players, Version)
+    int mx = x;
+    int my = y + 84;
+    if (!g.publisher.empty()) {
+        int pw = measureText(g.publisher, m_fontMicro) + 20;
+        m_gfx.drawRoundedBox(mx, my, pw, 24, 7, {255, 255, 255, 26}, COL_BORDER, 1);
+        drawText(g.publisher, mx + 10, my + 5, m_fontMicro, COL_WHITE);
+        mx += pw + 8;
+    }
+    if (!g.genre.empty()) {
+        int gw = measureText(g.genre, m_fontMicro) + 20;
+        m_gfx.drawRoundedBox(mx, my, gw, 24, 7, {56, 189, 248, 34}, {56, 189, 248, 110}, 1);
+        drawText(g.genre, mx + 10, my + 5, m_fontMicro, COL_CYAN);
+        mx += gw + 8;
+    }
+    std::string metaTrail;
+    if (!g.releaseYear.empty()) metaTrail += g.releaseYear;
+    if (g.players > 0) {
+        if (!metaTrail.empty()) metaTrail += "  •  ";
+        metaTrail += (g.players == 1) ? "1 Player" : ("1-" + std::to_string(g.players) + " Players");
+    }
+    if (!g.displayVersion.empty()) {
+        if (!metaTrail.empty()) metaTrail += "  •  ";
+        metaTrail += "v" + g.displayVersion;
+    }
+    if (!metaTrail.empty()) {
+        drawText(metaTrail, mx + 4, my + 4, m_fontSmall, COL_GOLD, 980 - mx, true);
+    }
+
+    // Real Multi-Line Wrapped Game Synopsis (up to 3 crisp lines!)
+    drawWrappedText(g.description, x, y + 116, m_fontBodyReg, COL_MUTED, 760, 3, 21, true);
+
+    // Rounded Pill Action Deck: Play Game + Favorite
+    bool playFocus = (m_focusRow == 0 && m_heroBtnIdx == 0);
+    bool favFocus  = (m_focusRow == 0 && m_heroBtnIdx == 1);
+
+    m_gfx.drawRoundedBox(x, y + 186, 192, 44, 22,
+                         playFocus ? COL_GOLD : COL_WHITE,
+                         playFocus ? COL_WHITE : SDL_Color{0,0,0,0}, playFocus ? 2 : 0,
+                         playFocus ? COL_GOLD_GLOW : SDL_Color{0,0,0,120}, playFocus ? 16 : 8);
+    drawText("▶  Play Game", x + 40, y + 198, m_fontBody, COL_BLACK);
+    m_hitRects.push_back({{x, y + 186, 192, 44}, TouchTarget::HeroPlay, 0});
+
+    std::string favTxt = g.favorite ? "★  Favorited" : "☆  Add Favorite";
+    int favW = measureText(favTxt, m_fontBody) + 46;
+    m_gfx.drawRoundedBox(x + 206, y + 186, favW, 44, 22,
+                         favFocus ? SDL_Color{255, 255, 255, 58} : COL_GLASS,
+                         favFocus ? COL_WHITE : COL_BORDER, favFocus ? 2 : 1,
+                         favFocus ? COL_WHITE_GLOW : SDL_Color{0,0,0,0}, favFocus ? 12 : 0);
+    drawText(favTxt, x + 229, y + 198, m_fontBody, COL_WHITE);
+    m_hitRects.push_back({{x + 206, y + 186, favW, 44}, TouchTarget::HeroFavorite, 0});
+
+    // Crisp Framed Official Box Art Showcase on upper-right
+    if (g.boxArtTex) {
+        int bx = SCREEN_W - 44 - 148;
+        int by = 102;
+        m_gfx.drawRoundedBox(bx - 4, by - 4, 156, 156, 18, {5, 7, 12, 160}, {255, 255, 255, 42}, 1, {0, 0, 0, 170}, 16);
+        SDL_Rect boxDst {bx, by, 148, 148};
+        SDL_RenderCopy(m_renderer, g.boxArtTex, nullptr, &boxDst);
+        m_hitRects.push_back({{bx - 4, by - 4, 156, 156}, TouchTarget::HeroBoxArt, 0});
+    }
+}
+
+void MonolithCinemaUI::renderHomeShelves() {
+    // Row 1: Installed Games Cinema Cards (232x130, rounded 16px, full-bleed art + white glow halo!)
+    int gY = 342;
+    drawText("CONTINUE PLAYING & YOUR GAMES (" + std::to_string(m_games.size()) + ")", 44, gY - 24, m_fontMicro, COL_DIM);
+
+    const int cardW = 232, cardH = 130, gap = 16;
+    const int startX = 44;
+
+    for (int i = 0; i < static_cast<int>(m_games.size()); ++i) {
+        int cx = startX + i * (cardW + gap) - static_cast<int>(m_gameScrollX);
+        if (cx + cardW < -20 || cx > SCREEN_W + 20) continue;
+
+        bool focused = (m_focusRow == 1 && i == m_gameIdx);
+        bool heroSel = (!m_heroShowsHomebrew && i == m_gameIdx);
+        int dw = focused ? cardW + 10 : cardW;
+        int dh = focused ? cardH + 6  : cardH;
+        int dx = focused ? cx - 5 : cx;
+        int dy = focused ? gY - 7 : gY;
+
+        auto& g = m_games[i];
+        ensureGameTextures(g);
+
+        if (g.cardTex) {
+            SDL_Rect dst {dx, dy, dw, dh};
+            SDL_RenderCopy(m_renderer, g.cardTex, nullptr, &dst);
+        }
+        if (g.favorite) {
+            m_gfx.drawRoundedBox(dx + dw - 32, dy + 8, 24, 24, 12, {5, 7, 12, 195}, {245, 158, 11, 140}, 1);
+            drawText("★", dx + dw - 26, dy + 12, m_fontMicro, COL_GOLD);
+        }
+
+        drawText(g.name, dx + 12, dy + dh - 40, m_fontSmall, COL_WHITE, dw - 24, true);
+        drawText(g.publisher.empty() ? "Installed" : g.publisher, dx + 12, dy + dh - 20, m_fontMicro, COL_GOLD, dw - 24);
+
+        if (focused) {
+            m_gfx.drawFocusHalo(dx, dy, dw, dh, 16, COL_WHITE, 3, COL_WHITE_GLOW, 16);
+        } else if (heroSel) {
+            m_gfx.drawFocusHalo(dx, dy, dw, dh, 16, {255, 255, 255, 120}, 2, {0,0,0,0}, 0);
+        }
+        m_hitRects.push_back({{dx, dy, dw, dh}, TouchTarget::GameCard, i});
+    }
+
+    // Row 2: Homebrew & Apps Developer Tiles (192x96, rounded 16px, diagonal gradient!)
+    int hY = 532;
+    drawText("HOMEBREW & APPS (" + std::to_string(m_homebrew.size()) + ")", 44, hY - 24, m_fontMicro, COL_DIM);
+
+    const int hbW = 192, hbH = 96, hbGap = 14;
+    if (m_homebrew.empty()) {
+        m_gfx.drawRoundedBox(44, hY, 470, 74, 16, COL_CARD, COL_BORDER, 1);
+        drawText("Place .nro homebrew apps in sdmc:/switch/ to see them here.", 62, hY + 28, m_fontSmall, COL_MUTED);
+    } else {
+        for (int i = 0; i < static_cast<int>(m_homebrew.size()); ++i) {
+            int cx = startX + i * (hbW + hbGap) - static_cast<int>(m_hbScrollX);
+            if (cx + hbW < -20 || cx > SCREEN_W + 20) continue;
+
+            bool focused = (m_focusRow == 2 && i == m_hbIdx);
+            int dw = focused ? hbW + 8 : hbW;
+            int dh = focused ? hbH + 4 : hbH;
+            int dx = focused ? cx - 4 : cx;
+            int dy = focused ? hY - 6 : hY;
+
+            auto& hb = m_homebrew[i];
+            ensureHomebrewTextures(hb);
+
+            if (hb.tileTex) {
+                SDL_Rect dst {dx, dy, dw, dh};
+                SDL_RenderCopy(m_renderer, hb.tileTex, nullptr, &dst);
+            }
+            drawText(hb.name, dx + 14, dy + dh - 36, m_fontSmall, COL_WHITE, dw - 24, true);
+            drawText(hb.author.empty() ? "Homebrew" : hb.author, dx + 14, dy + dh - 18, m_fontMicro, COL_MUTED, dw - 24);
+
+            if (focused) {
+                m_gfx.drawFocusHalo(dx, dy, dw, dh, 16, COL_WHITE, 3, COL_WHITE_GLOW, 16);
+            }
+            m_hitRects.push_back({{dx, dy, dw, dh}, TouchTarget::HomebrewCard, i});
+        }
+    }
+}
+
+void MonolithCinemaUI::renderGamesShelves() {
+    // Filter pills seamlessly matching Monolith Cinema aesthetic
+    int fY = 324;
+    const char* filters[] = {"All Games", "Favorites"};
+    int fx = 44;
+    for (int i = 0; i < 2; ++i) {
+        bool selected = (m_filterIdx == i);
+        bool focused  = (m_focusRow == 1 && m_filterIdx == i);
+        int fw = 136;
+        m_gfx.drawRoundedBox(fx, fY, fw, 34, 17,
+                             selected ? COL_WHITE : COL_GLASS,
+                             focused ? COL_GOLD : COL_BORDER, focused ? 2 : 1,
+                             focused ? COL_GOLD_GLOW : SDL_Color{0,0,0,0}, focused ? 10 : 0);
+        drawText(filters[i], fx + (fw - measureText(filters[i], m_fontSmall)) / 2, fY + 8, m_fontSmall, selected ? COL_BLACK : COL_MUTED);
+        m_hitRects.push_back({{fx, fY, fw, 34}, TouchTarget::GamesFilter, i});
+        fx += fw + 12;
+    }
+
+    std::vector<int> list;
+    for (int i = 0; i < static_cast<int>(m_games.size()); ++i) {
+        if (m_filterIdx == 0 || m_games[i].favorite) list.push_back(i);
+    }
+
+    int gY = 404;
+    drawText(m_filterIdx == 0 ? "YOUR COMPLETE GAME LIBRARY" : "YOUR FAVORITE GAMES", 44, gY - 24, m_fontMicro, COL_DIM);
+
+    const int cardW = 246, cardH = 142, gap = 18;
+    int scrollOff = static_cast<int>(m_gamesPageScrollX);
+
+    for (int k = 0; k < static_cast<int>(list.size()); ++k) {
+        int i = list[k];
+        int cx = 44 + k * (cardW + gap) - scrollOff;
+        if (cx + cardW < -20 || cx > SCREEN_W + 20) continue;
+
+        bool focused = (m_focusRow == 2 && i == m_gameIdx);
+        int dw = focused ? cardW + 10 : cardW;
+        int dh = focused ? cardH + 6  : cardH;
+        int dx = focused ? cx - 5 : cx;
+        int dy = focused ? gY - 7 : gY;
+
+        auto& g = m_games[i];
+        ensureGameTextures(g);
+        if (g.cardTex) {
+            SDL_Rect dst {dx, dy, dw, dh};
+            SDL_RenderCopy(m_renderer, g.cardTex, nullptr, &dst);
+        }
+        if (g.favorite) {
+            m_gfx.drawRoundedBox(dx + dw - 32, dy + 8, 24, 24, 12, {5, 7, 12, 195}, {245, 158, 11, 140}, 1);
+            drawText("★", dx + dw - 26, dy + 12, m_fontMicro, COL_GOLD);
+        }
+        drawText(g.name, dx + 12, dy + dh - 40, m_fontSmall, COL_WHITE, dw - 24, true);
+        drawText(g.publisher.empty() ? "Installed" : g.publisher, dx + 12, dy + dh - 20, m_fontMicro, COL_GOLD, dw - 24);
+        if (focused) {
+            m_gfx.drawFocusHalo(dx, dy, dw, dh, 16, COL_WHITE, 3, COL_WHITE_GLOW, 16);
+        }
+        m_hitRects.push_back({{dx, dy, dw, dh}, TouchTarget::GameCard, i});
+    }
+}
+
+void MonolithCinemaUI::renderHomebrewShelves() {
+    int hY = 384;
+    drawText("HOMEBREW APPLICATIONS (" + std::to_string(m_homebrew.size()) + ")", 44, hY - 26, m_fontMicro, COL_DIM);
+
+    const int hbW = 224, hbH = 114, gap = 16;
+    for (int i = 0; i < static_cast<int>(m_homebrew.size()); ++i) {
+        int cx = 44 + i * (hbW + gap) - static_cast<int>(m_hbScrollX);
+        if (cx + hbW < -20 || cx > SCREEN_W + 20) continue;
+
+        bool focused = (m_focusRow == 1 && i == m_hbIdx);
+        int dw = focused ? hbW + 10 : hbW;
+        int dh = focused ? hbH + 6  : hbH;
+        int dx = focused ? cx - 5 : cx;
+        int dy = focused ? hY - 7 : hY;
+
+        auto& hb = m_homebrew[i];
+        ensureHomebrewTextures(hb);
+        if (hb.tileTex) {
+            SDL_Rect dst {dx, dy, dw, dh};
+            SDL_RenderCopy(m_renderer, hb.tileTex, nullptr, &dst);
+        }
+        drawText(hb.name, dx + 14, dy + dh - 38, m_fontSmall, COL_WHITE, dw - 26, true);
+        drawText(hb.author.empty() ? "Homebrew" : hb.author, dx + 14, dy + dh - 18, m_fontMicro, COL_MUTED, dw - 26);
+        if (focused) {
+            m_gfx.drawFocusHalo(dx, dy, dw, dh, 16, COL_WHITE, 3, COL_WHITE_GLOW, 16);
+        }
+        m_hitRects.push_back({{dx, dy, dw, dh}, TouchTarget::HomebrewCard, i});
+    }
+}
+
+void MonolithCinemaUI::renderInstallPage() {
+    // Left Rounded Glass Card: Web Browser Upload + Storage + Background Queue
+    int lx = 44, ly = 90, lw = 452, lh = 568;
+    m_gfx.drawRoundedBox(lx, ly, lw, lh, 18, COL_CARD, COL_BORDER, 1);
+
+    drawText("Send Games Over Wi-Fi", lx + 22, ly + 18, m_fontTitle, COL_WHITE);
+    drawText("Open in any PC or phone browser:", lx + 22, ly + 48, m_fontSmall, COL_MUTED);
+
+    std::string webUrl = "http://" + m_sys.ipAddress + ":" + std::to_string(m_cfg.webUploadPort);
+    m_gfx.drawRoundedBox(lx + 22, ly + 74, lw - 44, 52, 14, {14, 165, 233, 30}, {56, 189, 248, 120}, 1);
+    drawText(webUrl, lx + 36, ly + 88, m_fontTitle, COL_CYAN);
+
+    // Smooth Rounded Storage Bars
+    char sdBuf[64], nandBuf[64];
+    std::snprintf(sdBuf, sizeof(sdBuf), "microSD Card: %.1f GB free of %.1f GB", m_sys.sdFreeGB, m_sys.sdTotalGB);
+    std::snprintf(nandBuf, sizeof(nandBuf), "Console Storage: %.1f GB free of %.1f GB", m_sys.nandFreeGB, m_sys.nandTotalGB);
+
+    drawText(sdBuf, lx + 22, ly + 146, m_fontMicro, COL_MUTED);
+    m_gfx.drawRoundedBox(lx + 22, ly + 165, lw - 44, 10, 5, {255, 255, 255, 28});
+    float sdRatio = (m_sys.sdTotalGB > 0.1) ? static_cast<float>(1.0 - m_sys.sdFreeGB / m_sys.sdTotalGB) : 0.0f;
+    int sdFill = std::max(10, static_cast<int>((lw - 44) * std::clamp(sdRatio, 0.0f, 1.0f)));
+    m_gfx.drawRoundedBox(lx + 22, ly + 165, sdFill, 10, 5, COL_GOLD);
+
+    drawText(nandBuf, lx + 22, ly + 190, m_fontMicro, COL_MUTED);
+    m_gfx.drawRoundedBox(lx + 22, ly + 209, lw - 44, 10, 5, {255, 255, 255, 28});
+    float nandRatio = (m_sys.nandTotalGB > 0.1) ? static_cast<float>(1.0 - m_sys.nandFreeGB / m_sys.nandTotalGB) : 0.0f;
+    int nandFill = std::max(10, static_cast<int>((lw - 44) * std::clamp(nandRatio, 0.0f, 1.0f)));
+    m_gfx.drawRoundedBox(lx + 22, ly + 209, nandFill, 10, 5, COL_CYAN);
+
+    // Live Background Activity Queue
+    drawText("BACKGROUND INSTALL QUEUE", lx + 22, ly + 244, m_fontMicro, COL_GOLD);
+    auto jobs = m_installer.getJobsSnapshot();
+    if (jobs.empty()) {
+        m_gfx.drawRoundedBox(lx + 22, ly + 268, lw - 44, 72, 14, {255, 255, 255, 10}, COL_BORDER_SOFT, 1);
+        drawText("No active transfers.", lx + 36, ly + 284, m_fontSmall, COL_WHITE);
+        drawText("Pick a game on the right to install missing content.", lx + 36, ly + 306, m_fontMicro, COL_DIM);
+    } else {
+        int jy = ly + 266;
+        for (size_t i = 0; i < std::min<size_t>(jobs.size(), 4); ++i) {
+            const auto& j = jobs[i];
+            bool act = (j.status == JobStatus::Active);
+            m_gfx.drawRoundedBox(lx + 22, jy, lw - 44, 62, 13,
+                                 act ? SDL_Color{14, 165, 233, 28} : SDL_Color{255, 255, 255, 10},
+                                 act ? COL_CYAN : COL_BORDER_SOFT, 1);
+            drawText(j.title, lx + 34, jy + 8, m_fontSmall, COL_WHITE, lw - 150);
+            char pct[24];
+            std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(j.progress));
+            drawText(j.status == JobStatus::Done ? "Ready" : pct, lx + lw - 86, jy + 8, m_fontSmall,
+                     j.status == JobStatus::Done ? COL_EMERALD : COL_CYAN);
+
+            m_gfx.drawRoundedBox(lx + 34, jy + 31, lw - 68, 7, 3, {255, 255, 255, 32});
+            int pf = std::max(6, static_cast<int>((lw - 68) * (j.progress / 100.0f)));
+            m_gfx.drawRoundedBox(lx + 34, jy + 31, pf, 7, 3, j.status == JobStatus::Done ? COL_EMERALD : COL_CYAN);
+            drawText(j.stageText, lx + 34, jy + 43, m_fontMicro, COL_MUTED, lw - 68);
+            jy += 70;
+        }
+    }
+
+    // Right Rounded Glass Card: Grouped Home Network Games (ONE row per game + Smart Update Detection!)
+    int rx = 516, ry = 90, rw = SCREEN_W - 516 - 44, rh = 568;
+    m_gfx.drawRoundedBox(rx, ry, rw, rh, 18, COL_CARD, COL_BORDER, 1);
+
+    drawText("Home Network Games (Your PC)", rx + 22, ry + 18, m_fontTitle, COL_WHITE);
+    drawText(m_lanCatalog.statusMessage(), rx + 22, ry + 48, m_fontMicro, COL_CYAN, rw - 240);
+
+    // Tappable PC IP & Refresh action pills in top-right of Install card
+    int ipBtnW = 86, refBtnW = 94;
+    int refBtnX = rx + rw - 22 - refBtnW;
+    int ipBtnX  = refBtnX - 8 - ipBtnW;
+    m_gfx.drawRoundedBox(ipBtnX, ry + 18, ipBtnW, 30, 15, {245, 158, 11, 28}, {245, 158, 11, 120}, 1);
+    drawText("X: PC IP", ipBtnX + 14, ry + 26, m_fontMicro, COL_GOLD);
+    m_hitRects.push_back({{ipBtnX, ry + 14, ipBtnW, 38}, TouchTarget::LanEditIp, 0});
+
+    m_gfx.drawRoundedBox(refBtnX, ry + 18, refBtnW, 30, 15, {56, 189, 248, 28}, {56, 189, 248, 120}, 1);
+    drawText("Y: Refresh", refBtnX + 12, ry + 26, m_fontMicro, COL_CYAN);
+    m_hitRects.push_back({{refBtnX, ry + 14, refBtnW, 38}, TouchTarget::LanRefresh, 0});
+
+    // Filter Pills (All / Not Installed / Updates / Installed — tap or Left/Right!)
+    const char* lanFilters[] = {"All", "Not Installed", "Updates", "Installed"};
+    int lfx = rx + 22, lfy = ry + 72;
+    for (int i = 0; i < 4; ++i) {
+        bool sel = (m_lanFilterIdx == i);
+        int fw = measureText(lanFilters[i], m_fontMicro) + 28;
+        m_gfx.drawRoundedBox(lfx, lfy, fw, 28, 14, sel ? COL_WHITE : SDL_Color{255,255,255,14}, COL_BORDER_SOFT, 1);
+        drawText(lanFilters[i], lfx + 14, lfy + 7, m_fontMicro, sel ? COL_BLACK : COL_MUTED);
+        m_hitRects.push_back({{lfx, lfy - 4, fw, 36}, TouchTarget::LanFilter, i});
+        lfx += fw + 8;
+    }
+
+    auto lanGames = getFilteredLanGames();
+    if (m_lanIdx >= static_cast<int>(lanGames.size())) m_lanIdx = std::max(0, static_cast<int>(lanGames.size()) - 1);
+
+    if (lanGames.empty()) {
+        m_gfx.drawRoundedBox(rx + 22, ry + 118, rw - 44, 104, 14, {255, 255, 255, 10}, COL_BORDER_SOFT, 1);
+        drawText(m_lanCatalog.isConnected() ? "No games match this filter (use Left/Right to switch filter)"
+                                            : "Start start_game_server.bat on your PC, then press Y to refresh.",
+                 rx + 36, ry + 142, m_fontSmall, COL_MUTED, rw - 72);
+        drawText("PC Server: " + m_cfg.pcServerUrl + "   (Press X to edit IP)", rx + 36, ry + 174, m_fontSmall, COL_GOLD, rw - 72);
+    } else {
+        int itemY = ry + 112;
+        int startIdx = std::max(0, m_lanIdx - 5);
+        for (int i = startIdx; i < static_cast<int>(lanGames.size()) && i < startIdx + 6; ++i) {
+            const auto& lg = lanGames[i];
+            bool focused = (i == m_lanIdx);
+
+            m_gfx.drawRoundedBox(rx + 22, itemY, rw - 44, 64, 14,
+                                 focused ? SDL_Color{255, 255, 255, 32} : SDL_Color{255, 255, 255, 11},
+                                 focused ? COL_WHITE : COL_BORDER_SOFT, focused ? 2 : 1,
+                                 focused ? COL_WHITE_GLOW : SDL_Color{0,0,0,0}, focused ? 10 : 0);
+
+            drawText(lg.title, rx + 36, itemY + 10, m_fontBody, COL_WHITE, rw - 255);
+
+            // Friendly subtitle showing grouped content + size to download
+            char subBuf[128];
+            if (lg.state == LanInstallState::UpToDate) {
+                std::snprintf(subBuf, sizeof(subBuf), "%s • %.2f GB", lg.contentSummary.c_str(), lg.sizeGB);
+            } else if (lg.state == LanInstallState::UpdateAvailable) {
+                std::snprintf(subBuf, sizeof(subBuf), "%s • %.2f GB new content to install", lg.contentSummary.c_str(), lg.missingSizeGB);
+            } else {
+                std::snprintf(subBuf, sizeof(subBuf), "%s • %.2f GB", lg.contentSummary.c_str(), lg.sizeGB);
+            }
+            drawText(subBuf, rx + 36, itemY + 37, m_fontMicro, COL_MUTED, rw - 255);
+
+            // Smart color-coded rounded status pill!
+            SDL_Color bc = COL_GOLD;
+            SDL_Color bgFill = {245, 158, 11, 38};
+            if (lg.state == LanInstallState::UpToDate) {
+                bc = COL_EMERALD;
+                bgFill = {16, 185, 129, 38};
+            } else if (lg.state == LanInstallState::UpdateAvailable) {
+                bc = COL_CYAN;
+                bgFill = {56, 189, 248, 38};
+            }
+
+            int bw = measureText(lg.statusBadge, m_fontMicro) + 24;
+            m_gfx.drawRoundedBox(rx + rw - 36 - bw, itemY + 18, bw, 28, 14, bgFill, bc, 1);
+            drawText(lg.statusBadge, rx + rw - 24 - bw, itemY + 25, m_fontMicro, bc);
+            m_hitRects.push_back({{rx + 22, itemY, rw - 44, 64}, TouchTarget::LanGameRow, i});
+
+            itemY += 72;
+        }
+    }
+}
+
+void MonolithCinemaUI::renderSystemPage() {
+    const char* tvLabel = (m_sys.tvResolution == 1) ? "1080p" : (m_sys.tvResolution == 2 ? "720p" : "Auto");
+    std::string brightStr = std::to_string(static_cast<int>(m_sys.brightness * 100)) + "%  (A: Brighter • X: Dimmer)";
+
+    struct SysItem { std::string title; std::string sub; bool highlight; };
+    std::vector<SysItem> items = {
+        {"Home Network PC Server", m_cfg.pcServerUrl + "  (Press A to edit IP)", true},
+        {"Install Location", std::string(m_cfg.installToNand ? "Console Storage" : "microSD Card") + "  (Press A to switch)", false},
+        {"Wi-Fi Network Setup", m_sys.wifiConnected ? ("Connected • " + m_sys.ipAddress) : "Open Switch Wi-Fi Picker", false},
+        {"Controllers & Grip", "Pair Joy-Con or Pro Controller", false},
+        {"Album & Captures", "View your screenshots and video clips", false},
+        {"User Profile", "Manage Nintendo Switch user account", false},
+        {"Screen Brightness", brightStr, false},
+        {"TV Output Resolution", std::string("Current: ") + tvLabel + " (Press A to change)", false},
+        {"Bluetooth", std::string("Currently ") + (m_sys.bluetoothOn ? "Enabled" : "Disabled") + " (Press A to toggle)", false},
+        {"Reboot to Hekate", "Restart straight into Hekate boot menu", false},
+        {"Restart Switch", "Reboot console", false},
+        {"Sleep Mode", "Put Switch into low-power standby", false}
+    };
+
+    int startX = 44, startY = 96;
+    int colW = 584, rowH = 78, gapX = 24, gapY = 12;
+
+    drawText("CONSOLE SETTINGS, PC SERVER, APPLETS & POWER", startX, startY - 22, m_fontMicro, COL_GOLD);
+
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+        int col = i % 2;
+        int row = i / 2;
+        int x = startX + col * (colW + gapX);
+        int y = startY + row * (rowH + gapY);
+        bool focused = (i == m_sysIdx);
+
+        SDL_Color bg = focused ? SDL_Color{245, 158, 11, 40}
+                               : (items[i].highlight ? SDL_Color{14, 165, 233, 28} : COL_CARD);
+        SDL_Color bd = focused ? COL_GOLD : (items[i].highlight ? COL_CYAN : COL_BORDER);
+
+        m_gfx.drawRoundedBox(x, y, colW, rowH, 15, bg, bd, focused ? 2 : 1,
+                             focused ? COL_GOLD_GLOW : SDL_Color{0,0,0,0}, focused ? 12 : 0);
+        drawText(items[i].title, x + 20, y + 14, m_fontBody, COL_WHITE);
+        drawText(items[i].sub, x + 20, y + 43, m_fontSmall, items[i].highlight ? COL_CYAN : COL_MUTED, colW - 40);
+        m_hitRects.push_back({{x, y, colW, rowH}, TouchTarget::SystemCard, i});
+    }
+}
+
+void MonolithCinemaUI::renderFooterAndToast() {
+    m_gfx.drawRoundedBox(0, SCREEN_H - 38, SCREEN_W, 38, 0, {5, 7, 12, 235});
+    drawText("A: Select   •   B: Back   •   L / R: Switch Tab   •   Y: Refresh Art & Info   •   +: Favorite   •   -: Install Tab", 44, SCREEN_H - 26, m_fontMicro, COL_DIM);
+
+    if (m_metaClient.isSyncing()) {
+        std::string syncTxt = "Syncing game art & info (" + std::to_string(m_metaClient.syncedCount()) + "/" + std::to_string(m_metaClient.totalToSync()) + ")...";
+        int sw = measureText(syncTxt, m_fontMicro);
+        drawText(syncTxt, SCREEN_W - 44 - sw, SCREEN_H - 26, m_fontMicro, COL_CYAN);
+    }
+
+    if (m_toastTimer > 0.0 && !m_toastMsg.empty()) {
+        int tw = measureText(m_toastMsg, m_fontSmall) + 52;
+        int tx = SCREEN_W - 38 - tw;
+        int ty = SCREEN_H - 96;
+        m_gfx.drawRoundedBox(tx, ty, tw, 44, 14, {12, 16, 26, 246}, m_toastColor, 2,
+                             {m_toastColor.r, m_toastColor.g, m_toastColor.b, 95}, 12);
+        m_gfx.drawGlowDot(tx + 20, ty + 22, 5, m_toastColor);
+        drawText(m_toastMsg, tx + 34, ty + 13, m_fontSmall, COL_WHITE);
+    }
+}
+
+void MonolithCinemaUI::renderUserPickerModal() {
+    if (!m_userPickerOpen || m_users.empty() || m_pendingGameIdx < 0 || m_pendingGameIdx >= static_cast<int>(m_games.size())) {
+        return;
+    }
+
+    // Replace hit targets so background elements cannot be clicked while modal is open
+    m_hitRects.clear();
+
+    // Dim the backdrop smoothly
+    SDL_SetRenderDrawColor(m_renderer, 4, 6, 12, 212);
+    SDL_Rect full {0, 0, SCREEN_W, SCREEN_H};
+    SDL_RenderFillRect(m_renderer, &full);
+    m_hitRects.push_back({full, TouchTarget::UserPickerCancel, 0});
+
+    int count = static_cast<int>(m_users.size());
+    int cols = std::min(count, 4);
+    int rows = (count + cols - 1) / cols;
+
+    int cardW = 166;
+    int cardH = (rows == 1) ? 196 : 168;
+    int avatarSz = (rows == 1) ? 124 : 102;
+    int gapX = 22;
+    int gapY = 16;
+
+    int gridW = cols * cardW + (cols - 1) * gapX;
+    int gridH = rows * cardH + (rows - 1) * gapY;
+
+    int modalW = std::max(640, gridW + 88);
+    int headerH = 92;
+    int footerH = 48;
+    int modalH = headerH + gridH + footerH + 34;
+    int modalX = (SCREEN_W - modalW) / 2;
+    int modalY = (SCREEN_H - modalH) / 2;
+
+    // Frosted Cinema dialog panel
+    m_gfx.drawRoundedBox(modalX, modalY, modalW, modalH, 24,
+                         {11, 15, 26, 250}, {255, 255, 255, 42}, 2,
+                         {0, 0, 0, 195}, 18);
+    // Block tap-outside dismissal when tapping inside dialog padding
+    m_hitRects.push_back({{modalX, modalY, modalW, modalH}, TouchTarget::UserPickerBackdrop, 0});
+
+    // Header: Game thumbnail + "Select a User" + Game title + Cancel pill
+    auto& game = m_games[m_pendingGameIdx];
+    ensureGameTextures(game);
+    SDL_Texture* thumb = game.boxArtTex ? game.boxArtTex : game.cardTex;
+    if (thumb) {
+        SDL_Rect tdst {modalX + 32, modalY + 20, 56, 56};
+        SDL_RenderCopy(m_renderer, thumb, nullptr, &tdst);
+    }
+
+    drawText("Select a User", modalX + 104, modalY + 21, m_fontTitle, COL_WHITE, modalW - 260, true);
+    drawText(game.name, modalX + 104, modalY + 51, m_fontSmall, COL_CYAN, modalW - 260);
+
+    int cancelW = 112, cancelH = 36;
+    int cancelX = modalX + modalW - 32 - cancelW;
+    int cancelY = modalY + 28;
+    m_gfx.drawRoundedBox(cancelX, cancelY, cancelW, cancelH, 18,
+                         {255, 255, 255, 16}, {255, 255, 255, 38}, 1);
+    std::string cancelTxt = "B  Cancel";
+    drawText(cancelTxt, cancelX + (cancelW - measureText(cancelTxt, m_fontSmall)) / 2, cancelY + 9, m_fontSmall, COL_MUTED);
+    m_hitRects.push_back({{cancelX - 6, cancelY - 6, cancelW + 12, cancelH + 12}, TouchTarget::UserPickerCancel, 1});
+
+    // Subtle divider line
+    SDL_SetRenderDrawColor(m_renderer, 255, 255, 255, 22);
+    SDL_Rect div {modalX + 32, modalY + headerH, modalW - 64, 1};
+    SDL_RenderFillRect(m_renderer, &div);
+
+    // User profile grid (centered per row)
+    int gridStartY = modalY + headerH + 18;
+    for (int i = 0; i < count; ++i) {
+        int r = i / cols;
+        int c = i % cols;
+        int itemsInRow = (r == rows - 1) ? (count - r * cols) : cols;
+        int rowW = itemsInRow * cardW + (itemsInRow - 1) * gapX;
+        int rowStartX = modalX + (modalW - rowW) / 2;
+
+        int cx = rowStartX + c * (cardW + gapX);
+        int cy = gridStartY + r * (cardH + gapY);
+        bool focused = (i == m_userPickerIdx);
+
+        auto& u = m_users[i];
+        ensureUserTexture(u);
+
+        SDL_Color cardFill = focused ? SDL_Color{245, 158, 11, 34} : SDL_Color{255, 255, 255, 10};
+        SDL_Color cardBord = focused ? COL_GOLD : SDL_Color{255, 255, 255, 26};
+        m_gfx.drawRoundedBox(cx, cy, cardW, cardH, 20, cardFill, cardBord, focused ? 2 : 1,
+                             focused ? COL_GOLD_GLOW : SDL_Color{0, 0, 0, 0}, focused ? 14 : 0);
+
+        int avX = cx + (cardW - avatarSz) / 2;
+        int avY = cy + 16;
+        if (u.avatarTex) {
+            SDL_Rect adst {avX, avY, avatarSz, avatarSz};
+            SDL_RenderCopy(m_renderer, u.avatarTex, nullptr, &adst);
+        }
+
+        // Crisp focus halo around the avatar
+        if (focused) {
+            m_gfx.drawFocusHalo(avX - 2, avY - 2, avatarSz + 4, avatarSz + 4, 24, COL_WHITE, 3, COL_GOLD_GLOW, 10);
+        }
+
+        // Nickname centered below avatar
+        int nameY = avY + avatarSz + 12;
+        TTF_Font* nf = focused ? m_fontBody : m_fontSmall;
+        int maxNameW = cardW - 18;
+        int nw = std::min(maxNameW, measureText(u.nickname, nf));
+        drawText(u.nickname, cx + (cardW - nw) / 2, nameY, nf, focused ? COL_WHITE : COL_MUTED, maxNameW, focused);
+
+        // Subtle emerald indicator dot on the most recently used profile
+        if (i == m_lastUserIdx) {
+            m_gfx.drawGlowDot(avX + avatarSz - 10, avY + 10, 6, COL_EMERALD);
+        }
+
+        m_hitRects.push_back({{cx, cy, cardW, cardH}, TouchTarget::UserPickerCard, i});
+    }
+
+    // Bottom hint strip
+    int footY = modalY + modalH - footerH + 12;
+    const auto& sel = m_users[std::clamp(m_userPickerIdx, 0, count - 1)];
+    std::string hint = "A: Start as " + sel.nickname + "   •   Left / Right: Choose User   •   B: Cancel";
+    int hw = measureText(hint, m_fontSmall);
+    drawText(hint, modalX + (modalW - hw) / 2, footY, m_fontSmall, COL_MUTED);
+}
+
+void MonolithCinemaUI::render() {
+    m_hitRects.clear();
+    SDL_SetRenderDrawColor(m_renderer, COL_BG.r, COL_BG.g, COL_BG.b, 255);
+    SDL_RenderClear(m_renderer);
+
+    renderBackdrop();
+    renderHero();
+    renderTopBar();
+
+    switch (m_page) {
+        case PageId::Home:     renderHomeShelves(); break;
+        case PageId::Games:    renderGamesShelves(); break;
+        case PageId::Homebrew: renderHomebrewShelves(); break;
+        case PageId::Install:  renderInstallPage(); break;
+        case PageId::System:   renderSystemPage(); break;
+    }
+
+    renderFooterAndToast();
+    if (m_userPickerOpen) {
+        renderUserPickerModal();
+    }
+    SDL_RenderPresent(m_renderer);
+}
+
+void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
+    padUpdate(&pad);
+    u64 kDown = padGetButtonsDown(&pad);
+    u64 kHeld = padGetButtons(&pad);
+    u64 kUp   = padGetButtonsUp(&pad);
+    m_rHeld   = (kHeld & HidNpadButton_R) != 0;
+
+    // Modal User Selection Screen intercepts all controller input while open
+    if (m_userPickerOpen) {
+        m_rTabPending = false;
+        if ((kDown & ~HidNpadButton_R) == 0) return;
+
+        bool up    = (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) != 0;
+        bool down  = (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) != 0;
+        bool left  = (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft)) != 0;
+        bool right = (kDown & (HidNpadButton_Right | HidNpadButton_StickLRight)) != 0;
+        bool btnA  = (kDown & HidNpadButton_A) != 0;
+        bool btnB  = (kDown & HidNpadButton_B) != 0;
+
+        int n = static_cast<int>(m_users.size());
+        if (btnB || n <= 0) {
+            m_userPickerOpen = false;
+            return;
+        }
+        if (left)  m_userPickerIdx = (m_userPickerIdx - 1 + n) % n;
+        if (right) m_userPickerIdx = (m_userPickerIdx + 1) % n;
+        if (up && n > 4)   m_userPickerIdx = std::max(0, m_userPickerIdx - 4);
+        if (down && n > 4) m_userPickerIdx = std::min(n - 1, m_userPickerIdx + 4);
+        if (btnA) {
+            confirmUserPickerLaunch(m_userPickerIdx, m_rHeld, running);
+        }
+        return;
+    }
+
+    // Switch tab on R *release* (tap) so holding R + pressing A launches Full-RAM hbmenu / homebrew!
+    if (kDown & HidNpadButton_R) {
+        m_rTabPending = true;
+    }
+    if ((kDown & ~HidNpadButton_R) != 0 && m_rHeld) {
+        m_rTabPending = false;
+    }
+    if (kUp & HidNpadButton_R) {
+        if (m_rTabPending) {
+            m_rTabPending = false;
+            m_autoCycleSec = 0.0;
+            m_manualGameScroll = false;
+            m_manualGamesPageScroll = false;
+            m_manualHbScroll = false;
+            int p = (static_cast<int>(m_page) + 1) % 5;
+            m_page = static_cast<PageId>(p);
+            m_focusRow = (m_page == PageId::Games) ? 2 : 1;
+            m_heroShowsHomebrew = (m_page == PageId::Homebrew);
+            return;
+        }
+        m_rTabPending = false;
+    }
+
+    if ((kDown & ~HidNpadButton_R) == 0) return;
+
+    m_autoCycleSec = 0.0;
+    m_manualGameScroll = false;
+    m_manualGamesPageScroll = false;
+    m_manualHbScroll = false;
+
+#ifndef MONOLITH_MENU_APPLET
+    if ((kDown & HidNpadButton_Plus) && (kDown & HidNpadButton_Minus)) {
+        running = false;
+        return;
+    }
+#endif
+
+    if (kDown & HidNpadButton_L) {
+        int p = (static_cast<int>(m_page) + 4) % 5;
+        m_page = static_cast<PageId>(p);
+        m_focusRow = (m_page == PageId::Games) ? 2 : 1;
+        m_heroShowsHomebrew = (m_page == PageId::Homebrew);
+        return;
+    }
+    if (kDown & HidNpadButton_Minus) {
+        m_page = PageId::Install;
+        m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+        return;
+    }
+
+    bool up    = (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) != 0;
+    bool down  = (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) != 0;
+    bool left  = (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft)) != 0;
+    bool right = (kDown & (HidNpadButton_Right | HidNpadButton_StickLRight)) != 0;
+    bool btnA  = (kDown & HidNpadButton_A) != 0;
+    bool btnB  = (kDown & HidNpadButton_B) != 0;
+    bool btnX  = (kDown & HidNpadButton_X) != 0;
+    bool btnY  = (kDown & HidNpadButton_Y) != 0;
+    bool btnPlus = (kDown & HidNpadButton_Plus) != 0;
+
+    if (btnB && m_page != PageId::Home) {
+        m_page = PageId::Home;
+        m_focusRow = 1;
+        m_heroShowsHomebrew = false;
+        return;
+    }
+
+    if (btnY && (m_page == PageId::Home || m_page == PageId::Games)) {
+        m_metaClient.syncAsync(m_cfg.pcServerUrl, m_games, true);
+        showToast("Syncing game descriptions & HD box art...", COL_CYAN);
+        return;
+    }
+
+    if (btnPlus && !m_games.empty() && (m_page == PageId::Home || m_page == PageId::Games)) {
+        auto& g = m_games[m_gameIdx];
+        g.favorite = !g.favorite;
+        if (g.favorite) m_cfg.favorites.insert(g.titleIdHex);
+        else m_cfg.favorites.erase(g.titleIdHex);
+        saveConfig(m_cfg);
+        showToast(g.favorite ? ("Added " + g.name + " to Favorites") : "Removed from Favorites", COL_GOLD);
+        return;
+    }
+
+    if (m_page == PageId::Home) {
+        if (up)   m_focusRow = std::max(0, m_focusRow - 1);
+        if (down) m_focusRow = std::min(2, m_focusRow + 1);
+        if (m_focusRow == 1) m_heroShowsHomebrew = false;
+        if (m_focusRow == 2 && !m_homebrew.empty()) m_heroShowsHomebrew = true;
+
+        if (m_focusRow == 0) {
+            if (left)  m_heroBtnIdx = 0;
+            if (right) m_heroBtnIdx = 1;
+            if (btnA) {
+                if (m_heroShowsHomebrew && !m_homebrew.empty()) {
+                    dispatchHomebrewLaunch(m_homebrew[m_hbIdx].nroPath, m_rHeld, running);
+                } else if (!m_games.empty()) {
+                    if (m_heroBtnIdx == 0) requestLaunchGame(m_gameIdx, m_rHeld, running);
+                    else {
+                        auto& g = m_games[m_gameIdx];
+                        g.favorite = !g.favorite;
+                        if (g.favorite) m_cfg.favorites.insert(g.titleIdHex);
+                        else m_cfg.favorites.erase(g.titleIdHex);
+                        saveConfig(m_cfg);
+                        showToast(g.favorite ? "Added to Favorites" : "Removed from Favorites", COL_GOLD);
+                    }
+                }
+            }
+        } else if (m_focusRow == 1 && !m_games.empty()) {
+            if (left)  m_gameIdx = (m_gameIdx - 1 + static_cast<int>(m_games.size())) % static_cast<int>(m_games.size());
+            if (right) m_gameIdx = (m_gameIdx + 1) % static_cast<int>(m_games.size());
+            if (btnA)  requestLaunchGame(m_gameIdx, m_rHeld, running);
+        } else if (m_focusRow == 2 && !m_homebrew.empty()) {
+            if (left)  m_hbIdx = (m_hbIdx - 1 + static_cast<int>(m_homebrew.size())) % static_cast<int>(m_homebrew.size());
+            if (right) m_hbIdx = (m_hbIdx + 1) % static_cast<int>(m_homebrew.size());
+            if (btnA)  dispatchHomebrewLaunch(m_homebrew[m_hbIdx].nroPath, m_rHeld, running);
+        }
+    } else if (m_page == PageId::Games) {
+        if (up)   m_focusRow = std::max(0, m_focusRow - 1);
+        if (down) m_focusRow = std::min(2, m_focusRow + 1);
+        if (m_focusRow == 1) {
+            if (left || right) m_filterIdx = 1 - m_filterIdx;
+        } else if (m_focusRow == 2 && !m_games.empty()) {
+            if (left)  m_gameIdx = (m_gameIdx - 1 + static_cast<int>(m_games.size())) % static_cast<int>(m_games.size());
+            if (right) m_gameIdx = (m_gameIdx + 1) % static_cast<int>(m_games.size());
+            if (btnA)  requestLaunchGame(m_gameIdx, m_rHeld, running);
+        } else if (m_focusRow == 0 && btnA && !m_games.empty()) {
+            requestLaunchGame(m_gameIdx, m_rHeld, running);
+        }
+    } else if (m_page == PageId::Homebrew) {
+        m_heroShowsHomebrew = true;
+        if (!m_homebrew.empty()) {
+            if (left)  m_hbIdx = (m_hbIdx - 1 + static_cast<int>(m_homebrew.size())) % static_cast<int>(m_homebrew.size());
+            if (right) m_hbIdx = (m_hbIdx + 1) % static_cast<int>(m_homebrew.size());
+            if (btnA)  dispatchHomebrewLaunch(m_homebrew[m_hbIdx].nroPath, m_rHeld, running);
+        }
+    } else if (m_page == PageId::Install) {
+        if (btnX) {
+            editPcServerAddress();
+            return;
+        }
+        if (btnY) {
+            m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+            showToast("Refreshing Home Network games...", COL_CYAN);
+            return;
+        }
+        if (left)  { m_lanFilterIdx = (m_lanFilterIdx + 3) % 4; m_lanIdx = 0; return; }
+        if (right) { m_lanFilterIdx = (m_lanFilterIdx + 1) % 4; m_lanIdx = 0; return; }
+
+        auto lanGames = getFilteredLanGames();
+        if (!lanGames.empty()) {
+            if (up)   m_lanIdx = std::max(0, m_lanIdx - 1);
+            if (down) m_lanIdx = std::min(static_cast<int>(lanGames.size()) - 1, m_lanIdx + 1);
+            if (btnA) {
+                const auto& g = lanGames[m_lanIdx];
+                if (g.state == LanInstallState::UpToDate) {
+                    showToast(g.title + " is already up to date!", COL_EMERALD);
+                } else {
+                    int queued = m_installer.enqueueMissingLanContent(m_cfg.pcServerUrl, g, m_cfg.installToNand);
+                    if (queued > 0) {
+                        if (g.state == LanInstallState::UpdateAvailable) {
+                            showToast("Installing " + std::to_string(queued) + " update/DLC item(s) for " + g.title, COL_CYAN);
+                        } else {
+                            showToast("Installing " + g.title + " over Wi-Fi...", COL_GOLD);
+                        }
+                    }
+                }
+            }
+        }
+    } else if (m_page == PageId::System) {
+        if (left  && (m_sysIdx % 2 == 1)) m_sysIdx--;
+        if (right && (m_sysIdx % 2 == 0) && m_sysIdx + 1 < 12) m_sysIdx++;
+        if (up    && m_sysIdx >= 2) m_sysIdx -= 2;
+        if (down  && m_sysIdx + 2 < 12) m_sysIdx += 2;
+
+        if (m_sysIdx == 6 && btnX) {
+            adjustBrightness(-0.1f, &m_sys.brightness);
+            showToast("Brightness decreased", COL_GOLD);
+            return;
+        }
+        if (btnA) {
+            triggerSystemCard(m_sysIdx, running);
+        }
+    }
+}
+
+void MonolithCinemaUI::triggerSystemCard(int idx, bool& running) {
+    switch (idx) {
+        case 0: editPcServerAddress(); break;
+        case 1:
+            m_cfg.installToNand = !m_cfg.installToNand;
+            saveConfig(m_cfg);
+            showToast(m_cfg.installToNand ? "Install target: Console Storage" : "Install target: microSD Card", COL_CYAN);
+            break;
+        case 2: dispatchMenuCommand(MenuActionKind::OpenWifi, 0, running); break;
+        case 3: dispatchMenuCommand(MenuActionKind::OpenControllers, 0, running); break;
+        case 4: dispatchMenuCommand(MenuActionKind::OpenAlbum, 0, running); break;
+        case 5: dispatchMenuCommand(MenuActionKind::OpenProfile, 0, running); break;
+        case 6: adjustBrightness(0.1f, &m_sys.brightness); showToast("Brightness updated", COL_GOLD); break;
+        case 7: cycleTvResolution(&m_sys.tvResolution); showToast("TV resolution updated", COL_CYAN); break;
+        case 8: toggleBluetooth(&m_sys.bluetoothOn); showToast(m_sys.bluetoothOn ? "Bluetooth Enabled" : "Bluetooth Disabled", COL_CYAN); break;
+        case 9: showToast("Rebooting to Hekate...", COL_GOLD); dispatchMenuCommand(MenuActionKind::RebootHekate, 0, running); break;
+        case 10: dispatchMenuCommand(MenuActionKind::Reboot, 0, running); break;
+        case 11: dispatchMenuCommand(MenuActionKind::Sleep, 0, running); break;
+    }
+}
+
+void MonolithCinemaUI::executeTouchTap(const TouchHitRect& hit, bool& running) {
+    m_autoCycleSec = 0.0;
+
+    switch (hit.target) {
+        case TouchTarget::BrandLogo:
+            m_page = PageId::Home;
+            m_focusRow = 1;
+            m_heroShowsHomebrew = false;
+            break;
+
+        case TouchTarget::NavTab:
+            m_page = static_cast<PageId>(std::clamp(hit.index, 0, 4));
+            m_focusRow = (m_page == PageId::Games) ? 2 : 1;
+            m_heroShowsHomebrew = (m_page == PageId::Homebrew);
+            if (m_page == PageId::Install) {
+                m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+            }
+            break;
+
+        case TouchTarget::SettingsGear:
+            if (hit.index == 0 && m_page == PageId::System) {
+                m_page = PageId::Home;
+                m_focusRow = 1;
+                m_heroShowsHomebrew = false;
+            } else {
+                m_page = PageId::System;
+                m_heroShowsHomebrew = false;
+            }
+            break;
+
+        case TouchTarget::InstallStatusPill:
+            m_page = PageId::Install;
+            m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+            break;
+
+        case TouchTarget::HeroPlay:
+            if (m_heroShowsHomebrew && !m_homebrew.empty()) {
+                m_rTabPending = false;
+                dispatchHomebrewLaunch(m_homebrew[m_hbIdx % m_homebrew.size()].nroPath, m_rHeld, running);
+            } else if (!m_games.empty()) {
+                m_rTabPending = false;
+                requestLaunchGame(m_gameIdx % static_cast<int>(m_games.size()), m_rHeld, running);
+            }
+            break;
+
+        case TouchTarget::HeroFavorite:
+            if (!m_heroShowsHomebrew && !m_games.empty()) {
+                auto& g = m_games[m_gameIdx % m_games.size()];
+                g.favorite = !g.favorite;
+                if (g.favorite) m_cfg.favorites.insert(g.titleIdHex);
+                else m_cfg.favorites.erase(g.titleIdHex);
+                saveConfig(m_cfg);
+                showToast(g.favorite ? ("Added " + g.name + " to Favorites") : "Removed from Favorites", COL_GOLD);
+            }
+            break;
+
+        case TouchTarget::HeroBoxArt:
+            if (!m_heroShowsHomebrew && !m_games.empty()) {
+                m_rTabPending = false;
+                requestLaunchGame(m_gameIdx % static_cast<int>(m_games.size()), m_rHeld, running);
+            }
+            break;
+
+        case TouchTarget::GameCard:
+            if (hit.index >= 0 && hit.index < static_cast<int>(m_games.size())) {
+                bool alreadySelected = (!m_heroShowsHomebrew && m_gameIdx == hit.index &&
+                                        ((m_page == PageId::Home && m_focusRow == 1) || (m_page == PageId::Games && m_focusRow == 2)));
+                m_heroShowsHomebrew = false;
+                m_focusRow = (m_page == PageId::Games) ? 2 : 1;
+                m_gameIdx = hit.index;
+                if (alreadySelected) {
+                    m_rTabPending = false;
+                    requestLaunchGame(m_gameIdx, m_rHeld, running);
+                }
+            }
+            break;
+
+        case TouchTarget::HomebrewCard:
+            if (hit.index >= 0 && hit.index < static_cast<int>(m_homebrew.size())) {
+                bool alreadySelected = (m_heroShowsHomebrew && m_hbIdx == hit.index);
+                m_heroShowsHomebrew = true;
+                m_focusRow = (m_page == PageId::Homebrew) ? 1 : 2;
+                m_hbIdx = hit.index;
+                if (alreadySelected) {
+                    m_rTabPending = false;
+                    dispatchHomebrewLaunch(m_homebrew[m_hbIdx].nroPath, m_rHeld, running);
+                }
+            }
+            break;
+
+        case TouchTarget::GamesFilter:
+            m_filterIdx = std::clamp(hit.index, 0, 1);
+            m_focusRow = 1;
+            m_gamesPageScrollX = 0.0f;
+            m_manualGamesPageScroll = false;
+            break;
+
+        case TouchTarget::LanFilter:
+            m_lanFilterIdx = std::clamp(hit.index, 0, 3);
+            m_lanIdx = 0;
+            break;
+
+        case TouchTarget::LanRefresh:
+            m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+            showToast("Refreshing Home Network games...", COL_CYAN);
+            break;
+
+        case TouchTarget::LanEditIp:
+            editPcServerAddress();
+            break;
+
+        case TouchTarget::LanGameRow: {
+            auto lanGames = getFilteredLanGames();
+            if (hit.index >= 0 && hit.index < static_cast<int>(lanGames.size())) {
+                bool alreadyFocused = (m_lanIdx == hit.index);
+                m_lanIdx = hit.index;
+                if (alreadyFocused) {
+                    const auto& g = lanGames[m_lanIdx];
+                    if (g.state == LanInstallState::UpToDate) {
+                        showToast(g.title + " is already up to date!", COL_EMERALD);
+                    } else {
+                        int queued = m_installer.enqueueMissingLanContent(m_cfg.pcServerUrl, g, m_cfg.installToNand);
+                        if (queued > 0) {
+                            showToast("Installing " + g.title + " over Wi-Fi...", COL_GOLD);
+                        }
+                    }
+                } else {
+                    showToast("Tap again to install " + lanGames[m_lanIdx].title, COL_CYAN);
+                }
+            }
+            break;
+        }
+
+        case TouchTarget::SystemCard:
+            if (hit.index >= 0 && hit.index < 12) {
+                m_sysIdx = hit.index;
+                // Double-tap guard on destructive power actions (Reboot to Hekate / Restart / Sleep)
+                if (hit.index >= 9) {
+                    if (m_powerConfirmIdx == hit.index && m_powerConfirmTimer > 0.0) {
+                        m_powerConfirmIdx = -1;
+                        m_powerConfirmTimer = 0.0;
+                        triggerSystemCard(hit.index, running);
+                    } else {
+                        m_powerConfirmIdx = hit.index;
+                        m_powerConfirmTimer = 3.0;
+                        const char* actionName = (hit.index == 9) ? "Reboot to Hekate" : (hit.index == 10 ? "Restart Switch" : "Sleep");
+                        showToast(std::string("Tap again to confirm: ") + actionName, COL_GOLD);
+                    }
+                } else {
+                    m_powerConfirmIdx = -1;
+                    triggerSystemCard(hit.index, running);
+                }
+            }
+            break;
+
+        case TouchTarget::UserPickerCard:
+            if (m_userPickerOpen && hit.index >= 0 && hit.index < static_cast<int>(m_users.size())) {
+                m_userPickerIdx = hit.index;
+                confirmUserPickerLaunch(hit.index, m_rHeld, running);
+            }
+            break;
+
+        case TouchTarget::UserPickerCancel:
+            m_userPickerOpen = false;
+            break;
+
+        case TouchTarget::UserPickerBackdrop:
+            break;
+    }
+}
+
+void MonolithCinemaUI::handleTouch(bool& running) {
+    HidTouchScreenState state {};
+    if (hidGetTouchScreenStates(&state, 1) == 0) return;
+
+    if (state.count > 0) {
+        int tx = static_cast<int>(state.touches[0].x);
+        int ty = static_cast<int>(state.touches[0].y);
+        m_autoCycleSec = 0.0;
+
+        if (!m_touchDown) {
+            m_touchDown = true;
+            m_touchDragging = false;
+            m_touchStartX = m_touchLastX = tx;
+            m_touchStartY = m_touchLastY = ty;
+            m_touchLanAccumY = 0.0f;
+
+            // Determine scrollable shelf region for 1:1 finger dragging
+            m_touchDragMode = 0;
+            if (!m_userPickerOpen) {
+                if (m_page == PageId::Home) {
+                    if (ty >= 330 && ty <= 488) m_touchDragMode = 1;      // Home Games shelf
+                    else if (ty >= 520 && ty <= 645) m_touchDragMode = 2; // Home Homebrew shelf
+                } else if (m_page == PageId::Games && ty >= 390 && ty <= 565) {
+                    m_touchDragMode = 3;                                  // Games Library shelf
+                } else if (m_page == PageId::Homebrew && ty >= 370 && ty <= 520) {
+                    m_touchDragMode = 4;                                  // Homebrew Library shelf
+                } else if (m_page == PageId::Install && tx >= 516 && ty >= 195) {
+                    m_touchDragMode = 5;                                  // Install vertical list
+                }
+            }
+        } else {
+            int dx = tx - m_touchLastX;
+            int dy = ty - m_touchLastY;
+            int totalMove = std::abs(tx - m_touchStartX) + std::abs(ty - m_touchStartY);
+
+            if (!m_touchDragging && totalMove > 14 && m_touchDragMode != 0) {
+                m_touchDragging = true;
+            }
+
+            if (m_touchDragging) {
+                if (m_touchDragMode == 1) {
+                    float maxScroll = std::max(0.0f, static_cast<float>(m_games.size()) * (232 + 16) - (SCREEN_W - 88));
+                    m_gameScrollX = std::clamp(m_gameScrollX - static_cast<float>(dx), 0.0f, maxScroll);
+                    m_manualGameScroll = true;
+                } else if (m_touchDragMode == 2) {
+                    float maxScroll = std::max(0.0f, static_cast<float>(m_homebrew.size()) * (192 + 14) - (SCREEN_W - 88));
+                    m_hbScrollX = std::clamp(m_hbScrollX - static_cast<float>(dx), 0.0f, maxScroll);
+                    m_manualHbScroll = true;
+                } else if (m_touchDragMode == 3) {
+                    int count = 0;
+                    for (const auto& g : m_games) if (m_filterIdx == 0 || g.favorite) count++;
+                    float maxScroll = std::max(0.0f, static_cast<float>(count) * (246 + 18) - (SCREEN_W - 88));
+                    m_gamesPageScrollX = std::clamp(m_gamesPageScrollX - static_cast<float>(dx), 0.0f, maxScroll);
+                    m_manualGamesPageScroll = true;
+                } else if (m_touchDragMode == 4) {
+                    float maxScroll = std::max(0.0f, static_cast<float>(m_homebrew.size()) * (224 + 16) - (SCREEN_W - 88));
+                    m_hbScrollX = std::clamp(m_hbScrollX - static_cast<float>(dx), 0.0f, maxScroll);
+                    m_manualHbScroll = true;
+                } else if (m_touchDragMode == 5) {
+                    m_touchLanAccumY += static_cast<float>(dy);
+                    auto lanGames = getFilteredLanGames();
+                    if (!lanGames.empty()) {
+                        while (m_touchLanAccumY <= -56.0f) {
+                            m_lanIdx = std::min(static_cast<int>(lanGames.size()) - 1, m_lanIdx + 1);
+                            m_touchLanAccumY += 56.0f;
+                        }
+                        while (m_touchLanAccumY >= 56.0f) {
+                            m_lanIdx = std::max(0, m_lanIdx - 1);
+                            m_touchLanAccumY -= 56.0f;
+                        }
+                    }
+                }
+            }
+
+            m_touchLastX = tx;
+            m_touchLastY = ty;
+        }
+    } else if (m_touchDown) {
+        // Finger lifted: if it was a clean tap (not a scroll drag), hit-test top-most target!
+        if (!m_touchDragging) {
+            int tx = m_touchLastX;
+            int ty = m_touchLastY;
+            for (auto it = m_hitRects.rbegin(); it != m_hitRects.rend(); ++it) {
+                const SDL_Rect& r = it->rect;
+                if (tx >= r.x && tx < r.x + r.w && ty >= r.y && ty < r.y + r.h) {
+                    executeTouchTap(*it, running);
+                    break;
+                }
+            }
+        }
+        m_touchDown = false;
+        m_touchDragging = false;
+        m_touchDragMode = 0;
+    }
+}
+
+void MonolithCinemaUI::updateAnimations(double dt) {
+    if (m_toastTimer > 0.0) m_toastTimer = std::max(0.0, m_toastTimer - dt);
+    if (m_powerConfirmTimer > 0.0) {
+        m_powerConfirmTimer = std::max(0.0, m_powerConfirmTimer - dt);
+        if (m_powerConfirmTimer == 0.0) m_powerConfirmIdx = -1;
+    }
+
+    // Smooth hero crossfade
+    if (m_heroFade < 1.0f) {
+        m_heroFade = std::min(1.0f, m_heroFade + static_cast<float>(dt * 2.8));
+    }
+
+    // Smooth horizontal shelf lerping (yields cleanly while user is touch-scrolling!)
+    if (!m_manualGameScroll) {
+        float targetGameX = static_cast<float>(std::max(0, m_gameIdx - 3) * (232 + 16));
+        m_gameScrollX += (targetGameX - m_gameScrollX) * std::min(1.0f, static_cast<float>(dt * 12.0));
+    }
+    if (!m_manualGamesPageScroll) {
+        int activePos = 0, pos = 0;
+        for (int i = 0; i < static_cast<int>(m_games.size()); ++i) {
+            if (m_filterIdx == 0 || m_games[i].favorite) {
+                if (i == m_gameIdx) { activePos = pos; break; }
+                pos++;
+            }
+        }
+        float targetGP = static_cast<float>(std::max(0, activePos - 3) * (246 + 18));
+        m_gamesPageScrollX += (targetGP - m_gamesPageScrollX) * std::min(1.0f, static_cast<float>(dt * 12.0));
+    }
+    if (!m_manualHbScroll) {
+        int hbStride = (m_page == PageId::Homebrew) ? (224 + 16) : (192 + 14);
+        float targetHbX = static_cast<float>(std::max(0, m_hbIdx - 4) * hbStride);
+        m_hbScrollX += (targetHbX - m_hbScrollX) * std::min(1.0f, static_cast<float>(dt * 12.0));
+    }
+
+    // Periodic system telemetry refresh
+    m_sysPollSec += dt;
+    if (m_sysPollSec >= 4.0) {
+        m_sysPollSec = 0.0;
+        m_sys = querySystemStatus();
+    }
+
+    // Apply newly downloaded game descriptions, genres, HD banners & box art live!
+    auto metaUpdates = m_metaClient.consumeUpdates();
+    if (!metaUpdates.empty()) {
+        for (const auto& upd : metaUpdates) {
+            for (auto& g : m_games) {
+                if (g.titleIdHex != upd.titleIdHex) continue;
+                if (!upd.description.empty()) {
+                    g.description = upd.description;
+                    g.hasRealMeta = true;
+                }
+                if (!upd.genre.empty()) g.genre = upd.genre;
+                if (!upd.releaseYear.empty()) g.releaseYear = upd.releaseYear;
+                if (upd.players > 0) g.players = upd.players;
+                if (g.publisher.empty() && !upd.publisher.empty()) g.publisher = upd.publisher;
+
+                bool artChanged = false;
+                if (!upd.bannerPath.empty() && upd.bannerPath != g.customArtPath) {
+                    g.customArtPath = upd.bannerPath;
+                    artChanged = true;
+                }
+                if (!upd.boxArtPath.empty() && upd.boxArtPath != g.boxArtPath) {
+                    g.boxArtPath = upd.boxArtPath;
+                    artChanged = true;
+                }
+                if (artChanged) {
+                    if (g.heroTex == m_curHeroTex) m_curHeroTex = nullptr;
+                    if (g.heroTex == m_prevHeroTex) m_prevHeroTex = nullptr;
+                    if (g.heroTex)   { SDL_DestroyTexture(g.heroTex);   g.heroTex = nullptr; }
+                    if (g.cardTex)   { SDL_DestroyTexture(g.cardTex);   g.cardTex = nullptr; }
+                    if (g.boxArtTex) { SDL_DestroyTexture(g.boxArtTex); g.boxArtTex = nullptr; }
+                }
+                break;
+            }
+        }
+    }
+
+    // Auto-refresh titles & PC update badges whenever a background install finishes
+    if (m_installer.consumeTitlesChangedFlag()) {
+        reloadInstalledGames();
+        showToast("Install complete — ready to play!", COL_EMERALD);
+    }
+
+    // Smooth auto-cycle through installed games (paused while User Picker modal is open)
+    if (!m_userPickerOpen && (m_page == PageId::Home || m_page == PageId::Games) && !m_heroShowsHomebrew && m_games.size() > 1) {
+        m_autoCycleSec += dt;
+        if (m_autoCycleSec >= 9.0) {
+            m_autoCycleSec = 0.0;
+    m_manualGameScroll = false;
+    m_manualGamesPageScroll = false;
+    m_manualHbScroll = false;
+            m_gameIdx = (m_gameIdx + 1) % static_cast<int>(m_games.size());
+        }
+    }
+}
+
+void MonolithCinemaUI::runMainLoop() {
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    PadState pad;
+    padInitializeDefault(&pad);
+    hidInitializeTouchScreen();
+
+    auto prev = std::chrono::steady_clock::now();
+    bool running = true;
+
+    while (appletMainLoop() && running) {
+        auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - prev).count();
+        prev = now;
+
+        handleInput(pad, running);
+        handleTouch(running);
+        updateAnimations(dt);
+        render();
+    }
+}
+
+} // namespace monolith

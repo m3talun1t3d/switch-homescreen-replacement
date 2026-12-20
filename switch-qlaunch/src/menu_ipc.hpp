@@ -1,0 +1,35 @@
+#pragma once
+
+#include <switch.h>
+#include <cstdint>
+
+namespace monolith {
+
+enum class MenuActionKind : u32 {
+    None = 0,
+    LaunchGame,
+    LaunchHomebrew,
+    LaunchHbMenu,
+    ResumeGame,
+    TerminateGame,
+    OpenWifi,
+    OpenControllers,
+    OpenAlbum,
+    OpenProfile,
+    Sleep,
+    Reboot,
+    RebootHekate
+};
+
+constexpr u32 MENU_CMD_FLAG_HOLD_R = 1u << 0; // User held R (Title Takeover / Full RAM)
+
+struct MenuCommand {
+    u32 magic = 0x4D335443; // "M3TC"
+    MenuActionKind kind = MenuActionKind::None;
+    u64 titleId = 0;
+    AccountUid userUid {};
+    u32 flags = 0;
+    char nroPath[256] {};
+};
+
+} // namespace monolith
