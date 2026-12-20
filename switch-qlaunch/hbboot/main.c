@@ -1,5 +1,5 @@
-// m3tHbBoot — Ultra-lightweight (<5ms) nx-hbloader trampoline (sdmc:/hbmenu.nro)
-// Allows m3talun1t3d qlaunch to directly launch any .nro homebrew app using Atmosphere's
+// MonolithHbBoot — Ultra-lightweight (<5ms) nx-hbloader trampoline (sdmc:/hbmenu.nro)
+// Allows Switch Homescreen Replacement qlaunch to directly launch any .nro homebrew app using Atmosphere's
 // official hbl.nsp, while keeping stock hbmenu (sdmc:/monolith/hbmenu_orig.nro) 100% intact.
 
 #include <stdbool.h>
@@ -45,7 +45,7 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
-    // 1. One-shot direct homebrew launch requested by m3talun1t3d launcher
+    // 1. One-shot direct homebrew launch requested by Switch Homescreen Replacement
     FILE* f = fopen(NEXT_NRO_FILE, "rb");
     if (f) {
         char path[512] = {0};
@@ -63,7 +63,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 2. If a direct-launched homebrew app just exited, return cleanly to m3tMenu
+    // 2. If a direct-launched homebrew app just exited, return cleanly to MonolithMenu
     if (fileExists(EXIT_AFTER_FLAG)) {
         remove(EXIT_AFTER_FLAG);
         fsdevUnmountAll();

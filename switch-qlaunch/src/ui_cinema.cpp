@@ -38,14 +38,14 @@ MonolithCinemaUI::~MonolithCinemaUI() {
 bool MonolithCinemaUI::init() {
     auto logStep = [](const char* msg) {
         FILE* f = std::fopen("sdmc:/monolith/boot.log", "a");
-        if (f) { std::fprintf(f, "[m3tUI] %s\n", msg); std::fclose(f); }
+        if (f) { std::fprintf(f, "[MonolithUI] %s\n", msg); std::fclose(f); }
     };
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { logStep("SDL_Init FAILED"); return false; }
     if ((IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG) & (IMG_INIT_JPG | IMG_INIT_PNG)) == 0) { logStep("IMG_Init FAILED"); return false; }
     if (TTF_Init() != 0) { logStep("TTF_Init FAILED"); return false; }
 
-    m_window = SDL_CreateWindow("m3talun1t3d", 0, 0, SCREEN_W, SCREEN_H, SDL_WINDOW_FULLSCREEN);
+    m_window = SDL_CreateWindow("Switch Homescreen Replacement", 0, 0, SCREEN_W, SCREEN_H, SDL_WINDOW_FULLSCREEN);
     if (!m_window) { logStep("SDL_CreateWindow FAILED"); return false; }
     logStep("SDL_CreateWindow OK");
 
@@ -470,7 +470,7 @@ void MonolithCinemaUI::renderBackdrop() {
 }
 
 void MonolithCinemaUI::renderTopBar() {
-    // 1. Real m3talun1t3d metallic brand logo with warm amber-gold aura
+    // 1. Embedded metallic launcher emblem with warm amber-gold aura
     m_gfx.drawBrandLogo(32, 12, 56);
     m_hitRects.push_back({{24, 8, 72, 64}, TouchTarget::BrandLogo, 0});
 
@@ -584,7 +584,7 @@ void MonolithCinemaUI::renderHero() {
     }
 
     if (m_games.empty()) {
-        drawText("Welcome to m3talun1t3d", x, y + 40, m_fontHero, COL_WHITE, 820, true);
+        drawText("Switch Homescreen Replacement", x, y + 40, m_fontHero, COL_WHITE, 820, true);
         drawText("Press R to open the Install tab and browse your Home Network games.", x, y + 100, m_fontBodyReg, COL_MUTED, 760, true);
         return;
     }

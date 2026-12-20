@@ -20,7 +20,7 @@ namespace monolith {
 // Embedded sleek dark-obsidian Monolith HTML Web Uploader served at http://<switch-ip>:8080/
 static const char* EMBEDDED_WEB_UPLOADER_HTML = R"HTML(<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>m3talun1t3d — Web Game Installer</title>
+<title>Switch Homescreen Replacement — Web Game Installer</title>
 <style>
 body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 0%,#10192e 0%,#05070c 60%);color:#fff;font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:28px 20px}
 .wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
@@ -31,7 +31,7 @@ body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 0%,#1019
 .bar{height:8px;background:rgba(255,255,255,.12);border-radius:4px;overflow:hidden;margin-top:8px}
 .fill{height:100%;background:linear-gradient(90deg,#38bdf8,#f59e0b);width:0%;transition:width .25s}
 </style></head><body><div class="wrap">
-<div class="card"><h1 style="margin:0 0 6px;font-size:22px">m3talun1t3d — Send Games Over Wi-Fi</h1>
+<div class="card"><h1 style="margin:0 0 6px;font-size:22px">Switch Homescreen Replacement — Send Games Over Wi-Fi</h1>
 <div style="color:rgba(248,250,252,.7);font-size:13.5px">Drop any .nsp game file below. Your Switch installs it silently in the background.</div></div>
 <div class="card"><div class="drop" onclick="document.getElementById('f').click()" ondragover="event.preventDefault()" ondrop="event.preventDefault();sendFiles(event.dataTransfer.files)">
 <div style="font-size:30px;margin-bottom:6px">⬆</div><div style="font-size:16px;font-weight:900">Drop Game Files Here</div>

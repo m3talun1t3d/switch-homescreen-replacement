@@ -1,7 +1,7 @@
-// m3tSystem — Lightweight Core-3 qlaunch backend (0100000000001000/exefs.nsp)
+// MonolithSystem — Lightweight Core-3 qlaunch backend (0100000000001000/exefs.nsp)
 // Exact uLaunch-proven split architecture:
 //   - Tiny static 2 MB heap in System Applet pool (zero SDL2 / GPU in 0x1000!)
-//   - Launches our full GPU m3talun1t3d Cinema UI (m3tMenu) as LibraryAppletShop (010000000000100B)
+//   - Launches our full GPU Switch Homescreen Replacement UI (MonolithMenu) as LibraryAppletShop (010000000000100B)
 //   - Handles HOME button, Power/Sleep, Game launching, and Switch Library Applets!
 
 #include "../src/menu_ipc.hpp"
@@ -93,7 +93,7 @@ alignas(0x1000) u8 g_RebootPayload[0x24000];
 void logSys(const char* fmt, ...) {
     FILE* lf = std::fopen("sdmc:/monolith/boot.log", "a");
     if (!lf) return;
-    std::fputs("[m3tSystem] ", lf);
+    std::fputs("[MonolithSystem] ", lf);
     va_list args;
     va_start(args, fmt);
     std::vfprintf(lf, fmt, args);
@@ -313,12 +313,12 @@ void handleHomeButton() {
         clearHomebrewLaunchFiles();
         launchMenu();
     } else if (isAppActive() && g_AppForeground) {
-        // Bring qlaunch foreground and open m3tMenu
+        // Bring qlaunch foreground and open MonolithMenu
         serviceDispatch(appletGetServiceSession_WindowController(), 10); // AcquireForegroundRights / Return foreground
         g_AppForeground = false;
         launchMenu();
     } else if (isHolderActive() && g_HolderIsMenu && isAppActive() && !g_AppForeground) {
-        // Pressing HOME while m3tMenu is open resumes the suspended game!
+        // Pressing HOME while MonolithMenu is open resumes the suspended game!
         closeHolder();
         g_AppForeground = true;
         appletApplicationRequestForApplicationToGetForeground(&g_App);
@@ -430,18 +430,18 @@ int main(int argc, char* argv[]) {
     clearHomebrewLaunchFiles();
 
     FILE* lf = std::fopen("sdmc:/monolith/boot.log", "w");
-    if (lf) { std::fprintf(lf, "[m3tSystem] started HOS=0x%08X\n", hosversionGet()); std::fclose(lf); }
+    if (lf) { std::fprintf(lf, "[MonolithSystem] started HOS=0x%08X\n", hosversionGet()); std::fclose(lf); }
 
-    // Launch our full m3talun1t3d Cinema Menu (010000000000100B / 0100000000001042)
+    // Launch our full Switch Homescreen Replacement UI (010000000000100B / 0100000000001042)
     Result lrc = launchMenu();
     lf = std::fopen("sdmc:/monolith/boot.log", "a");
-    if (lf) { std::fprintf(lf, "[m3tSystem] launchMenu rc=0x%08X\n", lrc); std::fclose(lf); }
+    if (lf) { std::fprintf(lf, "[MonolithSystem] launchMenu rc=0x%08X\n", lrc); std::fclose(lf); }
 
     // Never exit qlaunch (exiting triggers AM fatal 2128-0100!)
     while (true) {
         pollMessages();
 
-        // Check if active LibraryApplet (m3tMenu or Wi-Fi/Album/Controllers/HBL) finished
+        // Check if active LibraryApplet (MonolithMenu or Wi-Fi/Album/Controllers/HBL) finished
         if (g_HolderValid && !isHolderActive()) {
             bool wasMenu = g_HolderIsMenu;
             monolith::MenuCommand cmd {};

@@ -31,7 +31,7 @@ public:
     // Draws the pixel-perfect 3-layer Monolith Cinema Hero Scrim (1280x720)
     void drawHeroScrim();
 
-    // Draws the embedded m3talun1t3d metallic brand logo with warm amber-gold glow
+    // Draws the embedded metallic launcher emblem with warm amber-gold glow
     void drawBrandLogo(int x, int y, int size);
 
     // Draws a crisp vector-rendered Settings gear icon

@@ -9,7 +9,7 @@
 static void logBoot(const char* line) {
     FILE* f = std::fopen("sdmc:/monolith/boot.log", "a");
     if (f) {
-        std::fprintf(f, "[m3tMenu] %s\n", line);
+        std::fprintf(f, "[MonolithMenu] %s\n", line);
         std::fclose(f);
     }
 }
@@ -113,7 +113,7 @@ int main(int argc, char* argv[]) {
     (void)argv;
 
 #ifdef MONOLITH_MENU_APPLET
-    // Drain the initial LibAppletArgs storage pushed by m3tSystem
+    // Drain the initial LibAppletArgs storage pushed by MonolithSystem
     AppletStorage argsSt {};
     if (R_SUCCEEDED(appletPopInData(&argsSt))) {
         appletStorageClose(&argsSt);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * m3talun1t3d — Home Network Switch Game Server & Multi-Region TitleDB Proxy
+ * Switch Homescreen Replacement — Home Network Switch Game Server & Multi-Region TitleDB Proxy
  * - Scans your chosen PC folder for .nsp / .nsz / .xci / .xcz files,
  *   grouping Base + latest Update + DLC into ONE clean entry per game.
  * - Auto-downloads & caches blawar/titledb (US + GB + AU English databases)
@@ -198,7 +198,7 @@ async function ensureTitleDbs() {
       if (!needsDownload) continue;
       console.log(`  [TitleDB] Downloading ${src.key.toUpperCase()} Switch metadata (${src.file})...`);
       try {
-        const resp = await fetch(src.url, { headers: { 'User-Agent': 'm3talun1t3d-server/1.1' } });
+        const resp = await fetch(src.url, { headers: { 'User-Agent': 'MonolithNX-Server/1.0' } });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const buf = Buffer.from(await resp.arrayBuffer());
         if (buf.length > 1000000) {
@@ -300,7 +300,7 @@ async function getCachedArtFile(tidRaw, type, fallbackName) {
   for (const url of candidates) {
     try {
       const resp = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; m3talun1t3d/1.1)' },
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MonolithNX/1.0)' },
         signal: AbortSignal.timeout(12000),
       });
       if (!resp.ok) continue;
@@ -598,7 +598,7 @@ const server = http.createServer(async (req, res) => {
           return `<tr><td><strong>${escHtml(g.title)}</strong>${g.genre ? `<div style="color:#94a3b8;font-size:12px">${escHtml(g.genre)}${g.releaseYear ? ' • ' + escHtml(g.releaseYear) : ''}</div>` : ''}</td><td>${escHtml(g.baseId || 'Auto')}</td><td>${parts.join(' + ')}</td><td>${g.sizeGB.toFixed(2)} GB</td></tr>`;
         }).join('')
       : `<tr><td colspan="4" style="color:#94a3b8;padding:20px;">No game files found yet in <code>${escHtml(ROOT_FOLDER)}</code>.</td></tr>`;
-    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>m3talun1t3d — PC Game & Metadata Server</title><style>body{background:#05070c;color:#fff;font-family:-apple-system,Segoe UI,sans-serif;padding:30px;max-width:980px;margin:0 auto}.card{background:#0e1320;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;margin-bottom:18px}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px}th{color:#94a3b8;text-transform:uppercase;font-size:11px;letter-spacing:1px}.btn{background:#f59e0b;color:#05070c;border:none;padding:9px 18px;border-radius:20px;font-weight:800;cursor:pointer}</style></head><body><div class="card"><h1 style="margin:0 0 8px">m3talun1t3d — Home Network Game &amp; Metadata Server</h1><div>Switch URL: <strong style="color:#38bdf8">http://${ip}:${cfg.port}</strong> &nbsp;•&nbsp; Folder: <strong style="color:#f59e0b">${escHtml(ROOT_FOLDER)}</strong> &nbsp;•&nbsp; TitleDB: <strong style="color:#10b981">${titleDbMap.size.toLocaleString()} titles (US/GB/AU)</strong></div><div style="margin-top:12px"><button class="btn" onclick="fetch('/api/rescan').then(()=>location.reload())">↻ Refresh Folder</button></div></div><div class="card"><div style="font-weight:800">Grouped Switch Games (${cachedCatalog.length})</div><table><thead><tr><th>Game</th><th>Title ID</th><th>Available Content</th><th>Total Size</th></tr></thead><tbody>${rows}</tbody></table></div></body></html>`;
+    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Switch Homescreen Replacement — PC Game & Metadata Server</title><style>body{background:#05070c;color:#fff;font-family:-apple-system,Segoe UI,sans-serif;padding:30px;max-width:980px;margin:0 auto}.card{background:#0e1320;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;margin-bottom:18px}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px}th{color:#94a3b8;text-transform:uppercase;font-size:11px;letter-spacing:1px}.btn{background:#f59e0b;color:#05070c;border:none;padding:9px 18px;border-radius:20px;font-weight:800;cursor:pointer}</style></head><body><div class="card"><h1 style="margin:0 0 8px">Switch Homescreen Replacement — Home Network Game &amp; Metadata Server</h1><div>Switch URL: <strong style="color:#38bdf8">http://${ip}:${cfg.port}</strong> &nbsp;•&nbsp; Folder: <strong style="color:#f59e0b">${escHtml(ROOT_FOLDER)}</strong> &nbsp;•&nbsp; TitleDB: <strong style="color:#10b981">${titleDbMap.size.toLocaleString()} titles (US/GB/AU)</strong></div><div style="margin-top:12px"><button class="btn" onclick="fetch('/api/rescan').then(()=>location.reload())">↻ Refresh Folder</button></div></div><div class="card"><div style="font-weight:800">Grouped Switch Games (${cachedCatalog.length})</div><table><thead><tr><th>Game</th><th>Title ID</th><th>Available Content</th><th>Total Size</th></tr></thead><tbody>${rows}</tbody></table></div></body></html>`;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
     return;
@@ -613,7 +613,7 @@ scanFolder();
 server.listen(cfg.port, '0.0.0.0', () => {
   const ip = getLanIp();
   console.log('============================================================');
-  console.log('  m3talun1t3d — GAME SERVER + MULTI-REGION METADATA PROXY');
+  console.log('  SWITCH HOMESCREEN REPLACEMENT — GAME SERVER & METADATA PROXY');
   console.log(`  Shared Folder : ${ROOT_FOLDER}`);
   console.log(`  Games Found   : ${cachedCatalog.length} grouped titles`);
   console.log(`  TitleDB Cache : ${titleDbMap.size.toLocaleString()} titles (US + GB + AU)`);

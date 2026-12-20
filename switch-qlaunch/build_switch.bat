@@ -1,5 +1,5 @@
 @echo off
-title m3talun1t3d — Switch qlaunch & NRO Builder
+title Switch Homescreen Replacement — qlaunch & NRO Builder
 cd /d "%~dp0"
 
 set MSYS_BASH=D:\devkitPro\msys2\usr\bin\bash.exe
@@ -18,7 +18,7 @@ echo Checking required Switch portlibs...
 "%MSYS_BASH%" -lc "pacman -S --needed --noconfirm switch-dev switch-sdl2 switch-sdl2_image switch-sdl2_ttf switch-curl switch-mbedtls switch-freetype switch-harfbuzz switch-libpng switch-libjpeg-turbo switch-libwebp"
 
 echo.
-echo Building m3talun1t3d Switch Launcher ^(NRO + qlaunch exefs.nsp + hbmenu trampoline + SD package^)...
+echo Building Switch Homescreen Replacement ^(NRO + qlaunch exefs.nsp + hbmenu trampoline + SD package^)...
 "%MSYS_BASH%" -lc "cd \"$(cygpath -u '%~dp0')\" && make clean && make sdpack"
 
 echo.

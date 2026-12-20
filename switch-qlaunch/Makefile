@@ -11,24 +11,24 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 #---------------------------------------------------------------------------------
 # Build Modes:
-#   nro    -> m3talun1t3d.nro (standalone hbmenu test app)
+#   nro    -> MonolithNX.nro (standalone hbmenu test app)
 #   menu   -> atmosphere/contents/010000000000100B/exefs.nsp (LibraryApplet GPU UI)
 #   system -> atmosphere/contents/0100000000001000/exefs.nsp (tiny Core-3 qlaunch)
 #---------------------------------------------------------------------------------
 BUILD_MODE  ?= nro
-TARGET      := m3talun1t3d
+TARGET      := MonolithNX
 BUILD       := build_$(BUILD_MODE)
 INCLUDES    := include src
 DATA        :=
 
-APP_TITLE   := m3talun1t3d
+APP_TITLE   := Switch Homescreen Replacement
 APP_AUTHOR  := m3talun1t3d
 APP_VERSION := 1.0.0
 APP_ICON    := $(TOPDIR)/icon.jpg
 
 ifeq ($(BUILD_MODE),system)
 SOURCES     := system
-TARGET      := m3tSystem
+TARGET      := MonolithSystem
 else ifeq ($(BUILD_MODE),hbboot)
 SOURCES     := hbboot
 TARGET      := hbmenu_trampoline
@@ -104,7 +104,7 @@ qlaunch: system menu hbboot
 
 _build_nro:
 	@[ -d build_nro ] || mkdir -p build_nro
-	@$(MAKE) BUILD_MODE=nro BUILD=build_nro --no-print-directory -C build_nro -f $(CURDIR)/Makefile $(CURDIR)/m3talun1t3d.nro
+	@$(MAKE) BUILD_MODE=nro BUILD=build_nro --no-print-directory -C build_nro -f $(CURDIR)/Makefile $(CURDIR)/MonolithNX.nro
 
 _build_system:
 	@[ -d build_system ] || mkdir -p build_system
@@ -123,18 +123,18 @@ sdpack: nro system menu hbboot
 	@mkdir -p out/sdcard/atmosphere/contents/0100000000001000
 	@mkdir -p out/sdcard/atmosphere/contents/010000000000100B
 	@mkdir -p out/sdcard/atmosphere/contents/0100000000001042
-	@mkdir -p out/sdcard/switch/m3talun1t3d
+	@mkdir -p out/sdcard/switch/MonolithNX
 	@mkdir -p out/sdcard/monolith/art
 	@cp -f out/system_exefs.nsp out/sdcard/atmosphere/contents/0100000000001000/exefs.nsp
 	@cp -f out/menu_100B_exefs.nsp out/sdcard/atmosphere/contents/010000000000100B/exefs.nsp
 	@cp -f out/menu_1042_exefs.nsp out/sdcard/atmosphere/contents/0100000000001042/exefs.nsp
-	@cp -f m3talun1t3d.nro out/sdcard/switch/m3talun1t3d/m3talun1t3d.nro
+	@cp -f MonolithNX.nro out/sdcard/switch/MonolithNX/MonolithNX.nro
 	@cp -f hbmenu_trampoline.nro out/sdcard/monolith/hbmenu_trampoline.nro
 	@cp -f config.default.json out/sdcard/monolith/config.json
 	@echo "Packaged SD card layout (0x1000 + 0x100B + 0x1042 + NRO + hbmenu_trampoline) in out/sdcard/"
 
 clean:
-	@rm -rf build_nro build_menu build_system build_hbboot out m3talun1t3d.elf m3talun1t3d.nro m3talun1t3d.nacp m3tSystem.elf hbmenu_trampoline.elf hbmenu_trampoline.nro hbmenu_trampoline.nacp
+	@rm -rf build_nro build_menu build_system build_hbboot out MonolithNX.elf MonolithNX.nro MonolithNX.nacp MonolithSystem.elf hbmenu_trampoline.elf hbmenu_trampoline.nro hbmenu_trampoline.nacp
 
 else
 
@@ -158,7 +158,7 @@ menu_nsp: $(OUTPUT).elf
 	@cp -f $(TOPDIR)/out/exefs_menu_100B/main $(TOPDIR)/out/exefs_menu_1042/main
 	@npdmtool $(TOPDIR)/menu_1042.json $(TOPDIR)/out/exefs_menu_1042/main.npdm
 	@build_pfs0 $(TOPDIR)/out/exefs_menu_1042 $(TOPDIR)/out/menu_1042_exefs.nsp
-	@echo "Built m3tMenu LibraryApplet UI for BOTH 010000000000100B and 0100000000001042"
+	@echo "Built MonolithMenu LibraryApplet UI for BOTH 010000000000100B and 0100000000001042"
 
 -include $(DEPENDS)
 

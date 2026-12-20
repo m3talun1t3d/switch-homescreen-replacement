@@ -1,8 +1,9 @@
-# Monolith NX — Switch Cinema Launcher (`qlaunch`)
+# Switch Homescreen Replacement (`Monolith NX`)
 
 A modern Smart TV / cinema-style **Nintendo Switch Home Menu (`qlaunch`) replacement** for **Atmosphère + Hekate**, written in native C++17 with SDL2 hardware acceleration.
 
-- **Repository:** [github.com/m3talun1t3d/monolith-nx](https://github.com/m3talun1t3d/monolith-nx)
+- **Repository:** [github.com/m3talun1t3d/switch-homescreen-replacement](https://github.com/m3talun1t3d/switch-homescreen-replacement)
+- **Lead Developer:** [m3talun1t3d](https://github.com/m3talun1t3d)
 - **Tested on:** Horizon OS **23.6.0** (EmuNAND + Hekate + Atmosphère)
 
 ---
@@ -26,14 +27,14 @@ A modern Smart TV / cinema-style **Nintendo Switch Home Menu (`qlaunch`) replace
 
 ## Architecture (2-Binary Split + Trampoline)
 
-Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet memory pool on Core 3, so the launcher uses the proven split architecture:
+Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet memory pool on Core 3, so Switch Homescreen Replacement uses the proven split architecture:
 
 | Component | SD Card Path | Role |
 |---|---|---|
-| **`m3tSystem`** | `atmosphere/contents/0100000000001000/exefs.nsp` | Lightweight Core-3 `qlaunch` backend (static 2 MB heap, zero GPU). Manages game launching (`0x88`-byte `PreselectedUser` + `appletApplicationSetUsers`), HOME/Power buttons, sleep/reboot/Hekate payload, and applet lifecycle. |
-| **`m3tMenu`** | `atmosphere/contents/010000000000100B/exefs.nsp` | Full SDL2 GPU Cinema UI running as a LibraryApplet (`LibAppletShop` donor slot, with backup build for `0100000000001042`). Communicates launch commands back to `m3tSystem` via `AppletStorage` IPC. |
-| **`hbmenu_trampoline`** | `hbmenu.nro` (with original backed up to `monolith/hbmenu_orig.nro`) | Tiny ~5 ms `nx-hbloader` trampoline so `m3tSystem` can launch any `.nro` directly through Atmosphère's official `hbl.nsp` while keeping stock `hbmenu` 100% intact. |
-| **Standalone `.nro`** | `switch/m3talun1t3d/m3talun1t3d.nro` | Optional standalone build you can launch safely from `hbmenu` to test the UI. |
+| **`MonolithSystem`** | `atmosphere/contents/0100000000001000/exefs.nsp` | Lightweight Core-3 `qlaunch` backend (static 2 MB heap, zero GPU). Manages game launching (`0x88`-byte `PreselectedUser` + `appletApplicationSetUsers`), HOME/Power buttons, sleep/reboot/Hekate payload, and applet lifecycle. |
+| **`MonolithMenu`** | `atmosphere/contents/010000000000100B/exefs.nsp` | Full SDL2 GPU Cinema UI running as a LibraryApplet (`LibAppletShop` donor slot, with backup build for `0100000000001042`). Communicates launch commands back to `MonolithSystem` via `AppletStorage` IPC. |
+| **`hbmenu_trampoline`** | `hbmenu.nro` (with original backed up to `monolith/hbmenu_orig.nro`) | Tiny ~5 ms `nx-hbloader` trampoline so `MonolithSystem` can launch any `.nro` directly through Atmosphère's official `hbl.nsp` while keeping stock `hbmenu` 100% intact. |
+| **Standalone `.nro`** | `switch/MonolithNX/MonolithNX.nro` | Optional standalone build you can launch safely from `hbmenu` to test the UI. |
 
 ---
 
@@ -60,11 +61,11 @@ Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet m
 > **Requirement:** Nintendo Switch running **Atmosphère** + **Hekate** (EmuNAND recommended).
 
 ### 1. Test Safely First (Optional)
-Copy `switch/m3talun1t3d/m3talun1t3d.nro` to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
+Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.0-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
 
 ### 2. Full Home Screen Replacement (`qlaunch`)
-1. Download and extract **`Monolith-NX-v1.0.0-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/monolith-nx/releases) to the root of your Switch microSD card.
-   - This installs `atmosphere/contents/0100000000001000/exefs.nsp`, `010000000000100B/exefs.nsp`, `0100000000001042/exefs.nsp`, `switch/m3talun1t3d/m3talun1t3d.nro`, `monolith/hbmenu_trampoline.nro`, and `monolith/config.json`.
+1. Download and extract **`Switch-Homescreen-Replacement-v1.0.0-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
+   - This installs `atmosphere/contents/0100000000001000/exefs.nsp`, `010000000000100B/exefs.nsp`, `0100000000001042/exefs.nsp`, `switch/MonolithNX/MonolithNX.nro`, `monolith/hbmenu_trampoline.nro`, and `monolith/config.json`.
    - *(Note: If you already have a `monolith/config.json`, keep your existing one.)*
 2. **Enable Direct Homebrew `.nro` Launching (2-step safe setup):**
    - Move/rename your existing `SD:\hbmenu.nro` to **`SD:\monolith\hbmenu_orig.nro`**.
@@ -112,7 +113,7 @@ Outputs are generated cleanly in `switch-qlaunch/out/sdcard/`:
 - `atmosphere/contents/0100000000001000/exefs.nsp`
 - `atmosphere/contents/010000000000100B/exefs.nsp`
 - `atmosphere/contents/0100000000001042/exefs.nsp`
-- `switch/m3talun1t3d/m3talun1t3d.nro`
+- `switch/MonolithNX/MonolithNX.nro`
 - `monolith/hbmenu_trampoline.nro`
 
 ---
@@ -121,8 +122,8 @@ Outputs are generated cleanly in `switch-qlaunch/out/sdcard/`:
 
 ```text
 ├── switch-qlaunch/       # Native C++17 Switch qlaunch backend, SDL2 UI, & trampoline
-│   ├── system/           # m3tSystem (0100000000001000) Core-3 qlaunch backend
-│   ├── src/              # m3tMenu (010000000000100B) & standalone .nro SDL2 Cinema UI
+│   ├── system/           # MonolithSystem (0100000000001000) Core-3 qlaunch backend
+│   ├── src/              # MonolithMenu (010000000000100B) & standalone .nro SDL2 Cinema UI
 │   ├── hbboot/           # hbmenu_trampoline.nro for direct .nro launching via hbl.nsp
 │   ├── Makefile          # Builds nro, system, menu, hbboot, and sdpack
 │   └── build_switch.bat  # One-click Windows devkitPro builder
@@ -143,6 +144,7 @@ Outputs are generated cleanly in `switch-qlaunch/out/sdcard/`:
 
 ## Credits & Acknowledgments
 
+- **Author / Lead Developer:** [m3talun1t3d](https://github.com/m3talun1t3d)
 - [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) & [Hekate](https://github.com/CTCaer/hekate)
 - [devkitPro](https://devkitpro.org/) & [libnx](https://github.com/switchbrew/libnx)
 - [uLaunch](https://github.com/XorTroll/uLaunch) for pioneering the split SystemApplet + LibraryApplet `qlaunch` architecture on Horizon OS

@@ -165,7 +165,7 @@ void configureCommonCurl(CURL* curl, long timeoutSec) {
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSec);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "m3talun1t3d/1.1");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "MonolithNX/1.0");
     curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
 }
 
