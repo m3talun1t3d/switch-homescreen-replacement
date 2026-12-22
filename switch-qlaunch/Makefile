@@ -23,7 +23,7 @@ DATA        :=
 
 APP_TITLE   := Switch Homescreen Replacement
 APP_AUTHOR  := m3talun1t3d
-APP_VERSION := 1.0.1
+APP_VERSION := 1.0.2
 APP_ICON    := $(TOPDIR)/icon.jpg
 
 ifeq ($(BUILD_MODE),system)
@@ -125,6 +125,7 @@ sdpack: nro system menu hbboot
 	@mkdir -p out/sdcard/atmosphere/contents/0100000000001042
 	@mkdir -p out/sdcard/switch/MonolithNX
 	@mkdir -p out/sdcard/monolith/art
+	@mkdir -p out/sdcard/monolith/sfx
 	@cp -f out/system_exefs.nsp out/sdcard/atmosphere/contents/0100000000001000/exefs.nsp
 	@cp -f out/menu_100B_exefs.nsp out/sdcard/atmosphere/contents/010000000000100B/exefs.nsp
 	@cp -f out/menu_1042_exefs.nsp out/sdcard/atmosphere/contents/0100000000001042/exefs.nsp

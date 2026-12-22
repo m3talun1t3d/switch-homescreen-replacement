@@ -2,5 +2,7 @@
   "pcServerUrl": "http://192.168.1.100:8099",
   "webUploadPort": 8080,
   "installTarget": "sd",
+  "sfxEnabled": true,
+  "bgmEnabled": true,
   "favorites": []
 }

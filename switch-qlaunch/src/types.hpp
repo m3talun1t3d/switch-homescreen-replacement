@@ -130,6 +130,8 @@ struct AppConfig {
     std::string pcServerUrl = "http://192.168.1.100:8099";
     int webUploadPort = 8080;
     bool installToNand = false;
+    bool sfxEnabled = true;
+    bool bgmEnabled = true;
     std::unordered_set<std::string> favorites;
 };
 
@@ -139,12 +141,55 @@ struct SystemStatus {
     u32 batteryPercent = 100;
     bool charging = false;
     float brightness = 0.8f;
+    bool autoBrightness = false;
     bool bluetoothOn = true;
-    int tvResolution = 0; // 0=Auto, 1=1080p, 2=720p
+    bool wifiRadioOn = true;
+    bool nfcOn = true;
+    int tvResolution = 0;       // 0=Auto, 1=1080p, 2=720p
+    int tvRgbRange = 0;         // 0=Auto, 1=Full, 2=Limited
+    bool tvMatchPower = true;
+    bool tvBurnInReduction = true;
+    int touchSensitivity = 1;   // 0=Stylus, 1=Standard
+    bool speakerAutoMute = true;
+    int handheldSleepPlan = 3;  // 0..5 (1m,3m,5m,10m,30m,Never)
+    int dockedSleepPlan = 0;    // 0..5 (1h,2h,3h,6h,12h,Never)
+    bool sleepWhileMedia = true;
+    bool wakeOnPowerChange = true;
+    bool showBatteryPercent = true;
+    bool clockAutoSync = true;
+    bool albumOnSd = true;
+    std::string firmwareVersion = "Unknown";
+    std::string consoleModel = "Nintendo Switch";
+    std::string consoleNickname = "Nintendo Switch";
+    std::string serialNumber;
     double sdFreeGB = 0.0;
     double sdTotalGB = 0.0;
     double nandFreeGB = 0.0;
     double nandTotalGB = 0.0;
+};
+
+struct SoftwareStorageEntry {
+    u64 titleId = 0;
+    std::string titleIdHex;
+    std::string name;
+    std::string publisher;
+    std::string displayVersion;
+    std::string storageLocation; // "microSD Card" / "Console Storage" / "Game Card"
+    u64 sizeBytes = 0;
+};
+
+struct SaveDataEntry {
+    u64 saveDataId = 0;
+    u64 applicationId = 0;
+    std::string titleIdHex;
+    std::string gameName;
+    std::string ownerLabel;      // User nickname or "Device" / "Cache" / "BCAT"
+    std::string typeLabel;       // "User Save" / "Device Save" / "Cache" / "BCAT"
+    u8 saveDataType = 0;
+    u8 saveDataSpaceId = 0;
+    u16 saveDataIndex = 0;
+    AccountUid uid {};
+    u64 sizeBytes = 0;
 };
 
 } // namespace monolith

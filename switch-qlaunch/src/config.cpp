@@ -33,6 +33,18 @@ static int extractJsonInt(const std::string& body, const std::string& key, int f
     }
 }
 
+static bool extractJsonBool(const std::string& body, const std::string& key, bool fallback) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    while (pos + 1 < body.size() && (body[pos + 1] == ' ' || body[pos + 1] == '\t')) ++pos;
+    if (body.compare(pos + 1, 4, "true") == 0) return true;
+    if (body.compare(pos + 1, 5, "false") == 0) return false;
+    return fallback;
+}
+
 AppConfig loadConfig() {
     mkdir(CONFIG_DIR, 0777);
     mkdir(ART_DIR, 0777);
@@ -52,6 +64,8 @@ AppConfig loadConfig() {
     cfg.webUploadPort = extractJsonInt(body, "webUploadPort", cfg.webUploadPort);
     std::string target = extractJsonString(body, "installTarget", "sd");
     cfg.installToNand = (target == "nand");
+    cfg.sfxEnabled = extractJsonBool(body, "sfxEnabled", true);
+    cfg.bgmEnabled = extractJsonBool(body, "bgmEnabled", true);
 
     // Parse "favorites": ["0100...", ...]
     size_t favPos = body.find("\"favorites\"");
@@ -83,6 +97,8 @@ bool saveConfig(const AppConfig& cfg) {
     f << "  \"pcServerUrl\": \"" << cfg.pcServerUrl << "\",\n";
     f << "  \"webUploadPort\": " << cfg.webUploadPort << ",\n";
     f << "  \"installTarget\": \"" << (cfg.installToNand ? "nand" : "sd") << "\",\n";
+    f << "  \"sfxEnabled\": " << (cfg.sfxEnabled ? "true" : "false") << ",\n";
+    f << "  \"bgmEnabled\": " << (cfg.bgmEnabled ? "true" : "false") << ",\n";
     f << "  \"favorites\": [";
     bool first = true;
     for (const auto& tid : cfg.favorites) {

@@ -113,6 +113,19 @@ int main(int argc, char* argv[]) {
     (void)argv;
 
 #ifdef MONOLITH_MENU_APPLET
+    // Guard against games trying to open Nintendo eShop (010000000000100B / LibAppletShop):
+    // only run MonolithMenu when launched by SystemAppletMenu (qlaunch).
+    AppletIdentityInfo callerInfo {};
+    if (R_SUCCEEDED(appletGetCallerAppletIdentityInfo(&callerInfo)) &&
+        callerInfo.appletId != AppletId_SystemAppletMenu) {
+        char cbuf[128];
+        std::snprintf(cbuf, sizeof(cbuf), "ignoring non-qlaunch caller appletId=0x%X tid=%016llX",
+                      static_cast<unsigned>(callerInfo.appletId),
+                      static_cast<unsigned long long>(callerInfo.application_id));
+        logBoot(cbuf);
+        return 0;
+    }
+
     // Drain the initial LibAppletArgs storage pushed by MonolithSystem
     AppletStorage argsSt {};
     if (R_SUCCEEDED(appletPopInData(&argsSt))) {

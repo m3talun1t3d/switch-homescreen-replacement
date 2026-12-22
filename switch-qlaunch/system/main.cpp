@@ -92,6 +92,7 @@ AccountUid g_AppUserUid {};
 int g_SleepGraceTicks = 0;
 
 alignas(0x1000) u8 g_RebootPayload[0x24000];
+NsApplicationControlData g_ControlBuf {};
 
 void logSys(const char* fmt, ...) {
     FILE* lf = std::fopen("sdmc:/monolith/boot.log", "a");
@@ -133,8 +134,10 @@ bool isAppActive() {
     if (appletApplicationCheckFinished(&g_App)) {
         appletApplicationJoin(&g_App);
         AppletApplicationExitReason reason = appletApplicationGetExitReason(&g_App);
-        logSys("app %016llX finished exitReason=%d",
-               static_cast<unsigned long long>(g_AppTitleId), static_cast<int>(reason));
+        Result termRc = 0;
+        nsGetApplicationTerminateResult(g_AppTitleId, &termRc);
+        logSys("app %016llX finished exitReason=%d termRc=0x%08X",
+               static_cast<unsigned long long>(g_AppTitleId), static_cast<int>(reason), termRc);
         appletApplicationClose(&g_App);
         g_AppValid = false;
         g_AppForeground = false;
@@ -234,6 +237,104 @@ void startSleep(const char* source) {
     }
 }
 
+void ensureSaveData(u64 appId,
+                    u64 ownerId,
+                    AccountUid userId,
+                    FsSaveDataType type,
+                    FsSaveDataSpaceId spaceId,
+                    u64 saveSize,
+                    u64 journalSize) {
+    if (saveSize == 0) return;
+
+    FsSaveDataAttribute attr {};
+    attr.application_id = appId;
+    attr.uid = userId;
+    attr.save_data_type = type;
+    attr.save_data_rank = FsSaveDataRank_Primary;
+    attr.save_data_index = 0;
+
+    // If this save data container already exists, leave it untouched
+    FsFileSystem existingFs {};
+    if (R_SUCCEEDED(fsOpenSaveDataFileSystem(&existingFs, spaceId, &attr))) {
+        fsFsClose(&existingFs);
+        return;
+    }
+    // Cache storage can reside on either User NAND or SdUser; avoid duplicating if already on SD
+    if (type == FsSaveDataType_Cache && spaceId == FsSaveDataSpaceId_User &&
+        R_SUCCEEDED(fsOpenSaveDataFileSystem(&existingFs, FsSaveDataSpaceId_SdUser, &attr))) {
+        fsFsClose(&existingFs);
+        return;
+    }
+
+    FsSaveDataCreationInfo creation {};
+    creation.save_data_size = static_cast<s64>(saveSize);
+    creation.journal_size = static_cast<s64>(journalSize);
+    creation.available_size = 0x4000; // Fixed Horizon OS qlaunch constant
+    creation.owner_id = (ownerId != 0) ? ownerId : appId;
+    creation.flags = 0;
+    creation.save_data_space_id = static_cast<u8>(spaceId);
+
+    FsSaveDataMetaInfo meta {};
+    meta.size = (type == FsSaveDataType_Bcat) ? 0u : 0x40060u;
+    meta.type = (type == FsSaveDataType_Bcat) ? FsSaveDataMetaType_None : FsSaveDataMetaType_Thumbnail;
+
+    Result rc = fsCreateSaveDataFileSystem(&attr, &creation, &meta);
+    logSys("ensureSaveData(%016llX, type=%d, space=%d, size=%llu) rc=0x%08X",
+           static_cast<unsigned long long>(appId),
+           static_cast<int>(type),
+           static_cast<int>(spaceId),
+           static_cast<unsigned long long>(saveSize),
+           rc);
+}
+
+// Pre-creates all NACP-declared save data containers (Account, Device, Temporary, Cache, BCAT)
+// exactly like stock qlaunch / uLaunch / SwitchU before starting an application.
+// Returns whether the application accepts a PreselectedUser launch parameter.
+bool prepareApplicationSaveData(u64 titleId, AccountUid uid) {
+    Result touchRc = nsTouchApplication(titleId);
+    if (R_FAILED(touchRc)) {
+        logSys("nsTouchApplication(%016llX) non-fatal rc=0x%08X",
+               static_cast<unsigned long long>(titleId), touchRc);
+    }
+
+    std::memset(&g_ControlBuf, 0, sizeof(g_ControlBuf));
+    u64 actualSize = 0;
+    Result ctrlRc = nsGetApplicationControlData(
+        NsApplicationControlSource_Storage, titleId, &g_ControlBuf, sizeof(g_ControlBuf), &actualSize);
+    if (R_FAILED(ctrlRc)) {
+        logSys("nsGetApplicationControlData(%016llX) failed rc=0x%08X",
+               static_cast<unsigned long long>(titleId), ctrlRc);
+        return true;
+    }
+
+    const NacpStruct& nacp = g_ControlBuf.nacp;
+    const u64 ownerId = (nacp.save_data_owner_id != 0) ? nacp.save_data_owner_id : titleId;
+    const AccountUid emptyUid {};
+
+    if (accountUidIsValid(&uid)) {
+        ensureSaveData(titleId, ownerId, uid,
+                       FsSaveDataType_Account, FsSaveDataSpaceId_User,
+                       nacp.user_account_save_data_size,
+                       nacp.user_account_save_data_journal_size);
+    }
+    ensureSaveData(titleId, ownerId, emptyUid,
+                   FsSaveDataType_Device, FsSaveDataSpaceId_User,
+                   nacp.device_save_data_size,
+                   nacp.device_save_data_journal_size);
+    ensureSaveData(titleId, ownerId, emptyUid,
+                   FsSaveDataType_Temporary, FsSaveDataSpaceId_Temporary,
+                   nacp.temporary_storage_size, 0);
+    ensureSaveData(titleId, ownerId, emptyUid,
+                   FsSaveDataType_Cache, FsSaveDataSpaceId_User,
+                   nacp.cache_storage_size,
+                   nacp.cache_storage_journal_size);
+    ensureSaveData(titleId, 0x010000000000000CULL, emptyUid,
+                   FsSaveDataType_Bcat, FsSaveDataSpaceId_User,
+                   nacp.bcat_delivery_cache_storage_size, 0x200000);
+
+    return nacp.startup_user_account != 0;
+}
+
 Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool clearHbFiles) {
     if (clearHbFiles) {
         clearHomebrewLaunchFiles();
@@ -253,6 +354,7 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
         bool sameUser = (!accountUidIsValid(&uid) ||
                          (g_AppUserUid.uid[0] == uid.uid[0] && g_AppUserUid.uid[1] == uid.uid[1]));
         if (!forceNewLaunch && g_AppTitleId == titleId && sameUser) {
+            appletUnlockForeground();
             g_AppForeground = true;
             appletApplicationRequestForApplicationToGetForeground(&g_App);
             logSys("resumed app %016llX", static_cast<unsigned long long>(titleId));
@@ -261,6 +363,9 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
         terminateCurrentApp();
     }
 
+    // Pre-create all required save data (Account, Device, Temporary, Cache, BCAT) BEFORE creating the app!
+    bool acceptsUser = prepareApplicationSaveData(titleId, uid);
+
     Result rc = appletCreateApplication(&g_App, titleId);
     if (R_FAILED(rc)) {
         logSys("createApplication(%016llX) failed rc=0x%08X",
@@ -268,11 +373,9 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
         return rc;
     }
 
-    if (accountUidIsValid(&uid)) {
-        // Set available users (HOS 6.0.0+)
-        appletApplicationSetUsers(&g_App, &uid, 1, false);
-
+    if (acceptsUser && accountUidIsValid(&uid)) {
         // Push exact 0x88-byte PreselectedUser launch parameter required by nn::account
+        // (Do NOT call appletApplicationSetUsers to restrict to 1 user — matches uLaunch & SwitchU)
         AppletStorage st {};
         Result stRc = appletCreateStorage(&st, sizeof(AccountPreselectedUserLaunchParam));
         if (R_SUCCEEDED(stRc)) {
@@ -280,16 +383,22 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
             lp.magic = 0xC79497CA;
             lp.is_account_selected = 1;
             lp.uid = uid;
-            appletStorageWrite(&st, 0, &lp, sizeof(lp));
-            // Note: appletApplicationPushLaunchParameter automatically closes &st
-            appletApplicationPushLaunchParameter(&g_App, AppletLaunchParameterKind_PreselectedUser, &st);
+            Result wRc = appletStorageWrite(&st, 0, &lp, sizeof(lp));
+            if (R_SUCCEEDED(wRc)) {
+                // Note: appletApplicationPushLaunchParameter automatically closes &st
+                appletApplicationPushLaunchParameter(&g_App, AppletLaunchParameterKind_PreselectedUser, &st);
+            } else {
+                appletStorageClose(&st);
+            }
         }
     }
 
+    appletUnlockForeground();
     rc = appletApplicationStart(&g_App);
-    logSys("launchGame(%016llX, uid=%016llX, forceNew=%d) rc=0x%08X",
+    logSys("launchGame(%016llX, uid=%016llX, acceptsUser=%d, forceNew=%d) rc=0x%08X",
            static_cast<unsigned long long>(titleId),
            static_cast<unsigned long long>(uid.uid[0]),
+           acceptsUser ? 1 : 0,
            forceNewLaunch ? 1 : 0,
            rc);
     if (R_SUCCEEDED(rc)) {
@@ -382,6 +491,7 @@ void handleHomeButton() {
     } else if (isHolderActive() && g_HolderIsMenu && isAppActive() && !g_AppForeground) {
         // Pressing HOME while MonolithMenu is open resumes the suspended game!
         closeHolder();
+        appletUnlockForeground();
         g_AppForeground = true;
         Result rrc = appletApplicationRequestForApplicationToGetForeground(&g_App);
         logSys("HOME pressed in menu: resumed app %016llX rc=0x%08X",
@@ -419,6 +529,7 @@ void handleMenuCommand(const monolith::MenuCommand& cmd) {
             break;
         case monolith::MenuActionKind::ResumeGame:
             if (isAppActive()) {
+                appletUnlockForeground();
                 g_AppForeground = true;
                 Result rrc = appletApplicationRequestForApplicationToGetForeground(&g_App);
                 logSys("menu ResumeGame %016llX rc=0x%08X",
@@ -455,6 +566,9 @@ void handleMenuCommand(const monolith::MenuCommand& cmd) {
             break;
         case monolith::MenuActionKind::RebootHekate:
             rebootToHekatePayload();
+            break;
+        case monolith::MenuActionKind::Shutdown:
+            appletStartShutdownSequence();
             break;
         default:
             appletRequestToGetForeground();

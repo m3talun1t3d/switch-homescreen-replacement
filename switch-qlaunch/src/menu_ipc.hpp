@@ -18,7 +18,8 @@ enum class MenuActionKind : u32 {
     OpenProfile,
     Sleep,
     Reboot,
-    RebootHekate
+    RebootHekate,
+    Shutdown
 };
 
 constexpr u32 MENU_CMD_FLAG_HOLD_R = 1u << 0; // User held R (Title Takeover / Full RAM)

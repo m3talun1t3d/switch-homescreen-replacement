@@ -5,6 +5,7 @@
 #include "lan_catalog.hpp"
 #include "menu_ipc.hpp"
 #include "metadata.hpp"
+#include "sound.hpp"
 #include "types.hpp"
 
 #include <SDL2/SDL.h>
@@ -34,12 +35,23 @@ enum class TouchTarget {
     LanEditIp,
     LanGameRow,
     SystemCard,
+    SysCategory,
+    SysSoftwareRow,
+    SysSoftwareDelete,
+    SysSoftwareArchive,
+    SysSoftwareCleanup,
+    SysSaveFilter,
+    SysSaveRow,
+    SysSaveDelete,
     UserPickerCard,
     UserPickerCancel,
     UserPickerBackdrop,
     CloseConfirmAction,
     CloseConfirmCancel,
-    CloseConfirmBackdrop
+    CloseConfirmBackdrop,
+    DataConfirmAction,
+    DataConfirmCancel,
+    DataConfirmBackdrop
 };
 
 struct TouchHitRect {
@@ -79,6 +91,10 @@ private:
     void handleTouch(bool& running);
     void executeTouchTap(const TouchHitRect& hit, bool& running);
     void triggerSystemCard(int idx, bool& running);
+    void refreshStorageAndSaves(bool force = false);
+    std::vector<SaveDataEntry> getFilteredSaveEntries() const;
+    void openDataConfirm(int actionKind, u64 titleId, int saveIdx, const std::string& title, const std::string& body, const std::string& btnLabel);
+    void executeDataConfirmAction();
     void updateAnimations(double dt);
     void render();
 
@@ -97,6 +113,7 @@ private:
     void renderFooterAndToast();
     void renderUserPickerModal();
     void renderCloseConfirmModal();
+    void renderDataConfirmModal();
 
     void showToast(const std::string& msg, SDL_Color accent = {245, 158, 11, 255});
     void editPcServerAddress();
@@ -111,6 +128,7 @@ private:
     SDL_Window* m_window = nullptr;
     SDL_Renderer* m_renderer = nullptr;
     GfxEngine m_gfx;
+    SoundEngine m_sound;
     std::unordered_map<uint64_t, CachedTextTex> m_textCache;
 
     TTF_Font* m_fontHero = nullptr;
@@ -134,8 +152,9 @@ private:
     // Navigation & smooth UI animation state
     PageId m_page = PageId::Home;
     int m_focusRow = 1;       // Home: 0=Hero, 1=Games, 2=Homebrew | Games: 0=Hero, 1=Filters, 2=Games
-    int m_heroBtnIdx = 0;     // 0=Play, 1=Favorite
-    int m_gameIdx = 0;
+    int m_heroBtnIdx = 0;     // 0=Play/Resume, 1=Close (if running) or Favorite, 2=Favorite
+    int m_gameIdx = 0;        // User's game shelf selector (NEVER moved by auto-cycle!)
+    int m_heroGameIdx = 0;    // Top Hero showcase game index (auto-cycles on 30s idle timeout)
     float m_gameScrollX = 0.0f;
     float m_gamesPageScrollX = 0.0f;
     int m_hbIdx = 0;
@@ -143,7 +162,27 @@ private:
     int m_filterIdx = 0;      // Games tab: 0=All, 1=Favorites
     int m_lanFilterIdx = 0;   // Install tab: 0=All, 1=Not Installed, 2=Updates, 3=Installed
     int m_lanIdx = 0;
-    int m_sysIdx = 0;
+
+    // 6-Category Switch System Settings + Software & Save Data Management state
+    int m_sysCategory = 0;    // 0=Software&Data, 1=SaveData, 2=Display&Audio, 3=Sleep&Battery, 4=Network&Applets, 5=Console&Power
+    bool m_sysInPane = false; // false=left category sidebar focused, true=right pane focused
+    int m_sysIdx = 0;         // Selected item in Display/Sleep/Network/Console panes
+    int m_sysSoftwareIdx = 0;
+    int m_sysSaveFilter = 0;  // 0=All, 1=User Saves, 2=Device/Cache/BCAT
+    int m_sysSaveIdx = 0;
+    bool m_storageLoaded = false;
+    std::vector<SoftwareStorageEntry> m_softwareStorage;
+    std::vector<SaveDataEntry> m_saveEntries;
+
+    // Confirmation modal for Delete Software / Archive Software / Delete Save Data
+    bool m_dataConfirmOpen = false;
+    int m_dataConfirmKind = 0; // 1=DeleteSoftware, 2=ArchiveSoftware, 3=DeleteSaveData
+    int m_dataConfirmBtn = 0;  // 0=Confirm, 1=Cancel
+    u64 m_dataConfirmTid = 0;
+    SaveDataEntry m_dataConfirmSave {};
+    std::string m_dataConfirmTitle;
+    std::string m_dataConfirmBody;
+    std::string m_dataConfirmBtnLabel;
     bool m_heroShowsHomebrew = false;
     bool m_rTabPending = false;
     bool m_rHeld = false;

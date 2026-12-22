@@ -1,10 +1,13 @@
 #include "sys_control.hpp"
+#include "titles.hpp"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <cstdio>
 #include <cstring>
 #include <sys/statvfs.h>
+#include <unordered_map>
 
 namespace monolith {
 
@@ -45,6 +48,30 @@ static void queryFsFree(const char* path, double& freeGB, double& totalGB) {
     }
 }
 
+std::string formatByteSize(u64 bytes) {
+    char buf[48];
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    } else if (bytes >= 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
+    }
+    return buf;
+}
+
+static const char* productModelLabel(SetSysProductModel model) {
+    switch (model) {
+        case SetSysProductModel_Nx:     return "Switch (Erista)";
+        case SetSysProductModel_Iowa:   return "Switch (Mariko / V2)";
+        case SetSysProductModel_Hoag:   return "Switch Lite";
+        case SetSysProductModel_Aula:   return "Switch OLED";
+        default:                        return "Nintendo Switch";
+    }
+}
+
 SystemStatus querySystemStatus() {
     SystemStatus st;
 
@@ -74,30 +101,83 @@ SystemStatus querySystemStatus() {
         if (R_SUCCEEDED(lblGetCurrentBrightnessSetting(&b))) st.brightness = b;
     }
 
-    // Bluetooth & TV resolution
+    // Comprehensive Horizon OS system settings
     if (g_setsysOk) {
-        bool bt = true;
-        if (R_SUCCEEDED(setsysGetBluetoothEnableFlag(&bt))) st.bluetoothOn = bt;
+        SetSysBacklightSettingsEx bl {};
+        if (R_SUCCEEDED(setsysGetBacklightSettingsEx(&bl))) {
+            st.autoBrightness = (bl.auto_brightness_flags & 1u) != 0;
+        }
+
+        bool flag = false;
+        if (R_SUCCEEDED(setsysGetBluetoothEnableFlag(&flag))) st.bluetoothOn = flag;
+        if (R_SUCCEEDED(setsysGetWirelessLanEnableFlag(&flag))) st.wifiRadioOn = flag;
+        if (R_SUCCEEDED(setsysGetNfcEnableFlag(&flag))) st.nfcOn = flag;
+        if (R_SUCCEEDED(setsysGetSpeakerAutoMuteFlag(&flag))) st.speakerAutoMute = flag;
+        if (R_SUCCEEDED(setsysGetBatteryPercentageFlag(&flag))) st.showBatteryPercent = flag;
+        if (R_SUCCEEDED(setsysIsUserSystemClockAutomaticCorrectionEnabled(&flag))) st.clockAutoSync = flag;
+
         SetSysTvSettings tv {};
         if (R_SUCCEEDED(setsysGetTvSettings(&tv))) {
-            // Horizon OS TvResolution: 0=Auto, 1=1080p, 2=720p
-            if (tv.tv_resolution == 1) st.tvResolution = 1;
-            else if (tv.tv_resolution == 2) st.tvResolution = 2;
-            else st.tvResolution = 0;
+            st.tvResolution      = std::clamp(static_cast<int>(tv.tv_resolution), 0, 2);
+            st.tvRgbRange        = std::clamp(static_cast<int>(tv.rgb_range), 0, 2);
+            st.tvMatchPower      = (tv.flags & (1u << 0)) != 0;
+            st.tvBurnInReduction = (tv.flags & (1u << 1)) != 0;
+        }
+
+        SetSysTouchScreenMode tm = SetSysTouchScreenMode_Standard;
+        if (R_SUCCEEDED(setsysGetTouchScreenMode(&tm))) {
+            st.touchSensitivity = (tm == SetSysTouchScreenMode_Stylus) ? 0 : 1;
+        }
+
+        SetSysSleepSettings sleep {};
+        if (R_SUCCEEDED(setsysGetSleepSettings(&sleep))) {
+            st.handheldSleepPlan = std::clamp(static_cast<int>(sleep.handheld_sleep_plan), 0, 5);
+            st.dockedSleepPlan   = std::clamp(static_cast<int>(sleep.console_sleep_plan), 0, 5);
+            st.sleepWhileMedia   = (sleep.flags & (1u << 0)) != 0;
+            st.wakeOnPowerChange = (sleep.flags & (1u << 1)) != 0;
+        }
+
+        SetSysPrimaryAlbumStorage alb = SetSysPrimaryAlbumStorage_SdCard;
+        if (R_SUCCEEDED(setsysGetPrimaryAlbumStorage(&alb))) {
+            st.albumOnSd = (alb == SetSysPrimaryAlbumStorage_SdCard);
+        }
+
+        SetSysFirmwareVersion fw {};
+        if (R_SUCCEEDED(setsysGetFirmwareVersion(&fw))) {
+            char fwBuf[32];
+            std::snprintf(fwBuf, sizeof(fwBuf), "%u.%u.%u", fw.major, fw.minor, fw.micro);
+            st.firmwareVersion = fwBuf;
+        }
+
+        SetSysProductModel model = SetSysProductModel_Invalid;
+        if (R_SUCCEEDED(setsysGetProductModel(&model))) {
+            st.consoleModel = productModelLabel(model);
+        }
+
+        SetSysDeviceNickName nick {};
+        if (R_SUCCEEDED(setsysGetDeviceNickname(&nick)) && nick.nickname[0] != '\0') {
+            nick.nickname[sizeof(nick.nickname) - 1] = '\0';
+            st.consoleNickname = nick.nickname;
+        }
+
+        SetSysSerialNumber serial {};
+        if (R_SUCCEEDED(setsysGetSerialNumber(&serial)) && serial.number[0] != '\0') {
+            serial.number[sizeof(serial.number) - 1] = '\0';
+            st.serialNumber = serial.number;
         }
     }
 
     // microSD space
     queryFsFree("sdmc:/", st.sdFreeGB, st.sdTotalGB);
 
-    // Console NAND user space (via libnx ncm / fs)
+    // Console NAND user space (via libnx fs)
     s64 nandFree = 0, nandTotal = 0;
     FsFileSystem userFs {};
     if (R_SUCCEEDED(fsOpenBisFileSystem(&userFs, FsBisPartitionId_User, ""))) {
         fsFsGetFreeSpace(&userFs, "/", &nandFree);
         fsFsGetTotalSpace(&userFs, "/", &nandTotal);
         fsFsClose(&userFs);
-        st.nandFreeGB = static_cast<double>(nandFree) / (1024.0 * 1024.0 * 1024.0);
+        st.nandFreeGB  = static_cast<double>(nandFree)  / (1024.0 * 1024.0 * 1024.0);
         st.nandTotalGB = static_cast<double>(nandTotal) / (1024.0 * 1024.0 * 1024.0);
     }
 
@@ -116,15 +196,159 @@ bool adjustBrightness(float delta, float* outNewLevel) {
     return R_SUCCEEDED(rc);
 }
 
+bool toggleAutoBrightness(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    SetSysBacklightSettingsEx bl {};
+    if (R_FAILED(setsysGetBacklightSettingsEx(&bl))) return false;
+    bool next = (bl.auto_brightness_flags & 1u) == 0;
+    if (next) bl.auto_brightness_flags |= 1u;
+    else      bl.auto_brightness_flags &= ~1u;
+    Result rc = setsysSetBacklightSettingsEx(&bl);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
 bool cycleTvResolution(int* outNewMode) {
     if (!g_setsysOk) return false;
     SetSysTvSettings tv {};
     if (R_FAILED(setsysGetTvSettings(&tv))) return false;
-    // Cycle 0=Auto -> 1=1080p -> 2=720p -> 0=Auto
     s32 next = (tv.tv_resolution + 1) % 3;
     tv.tv_resolution = next;
     Result rc = setsysSetTvSettings(&tv);
     if (outNewMode) *outNewMode = static_cast<int>(next);
+    return R_SUCCEEDED(rc);
+}
+
+bool cycleTvRgbRange(int* outNewRange) {
+    if (!g_setsysOk) return false;
+    SetSysTvSettings tv {};
+    if (R_FAILED(setsysGetTvSettings(&tv))) return false;
+    s32 next = (tv.rgb_range + 1) % 3;
+    tv.rgb_range = next;
+    Result rc = setsysSetTvSettings(&tv);
+    if (outNewRange) *outNewRange = static_cast<int>(next);
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleTvMatchPower(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    SetSysTvSettings tv {};
+    if (R_FAILED(setsysGetTvSettings(&tv))) return false;
+    bool next = (tv.flags & (1u << 0)) == 0;
+    if (next) tv.flags |= (1u << 0);
+    else      tv.flags &= ~(1u << 0);
+    Result rc = setsysSetTvSettings(&tv);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleTvBurnInReduction(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    SetSysTvSettings tv {};
+    if (R_FAILED(setsysGetTvSettings(&tv))) return false;
+    bool next = (tv.flags & (1u << 1)) == 0;
+    if (next) tv.flags |= (1u << 1);
+    else      tv.flags &= ~(1u << 1);
+    Result rc = setsysSetTvSettings(&tv);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleTouchSensitivity(int* outNewMode) {
+    if (!g_setsysOk) return false;
+    SetSysTouchScreenMode cur = SetSysTouchScreenMode_Standard;
+    setsysGetTouchScreenMode(&cur);
+    SetSysTouchScreenMode next = (cur == SetSysTouchScreenMode_Standard)
+        ? SetSysTouchScreenMode_Stylus
+        : SetSysTouchScreenMode_Standard;
+    Result rc = setsysSetTouchScreenMode(next);
+    if (outNewMode) *outNewMode = (next == SetSysTouchScreenMode_Stylus) ? 0 : 1;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleSpeakerAutoMute(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    bool cur = true;
+    setsysGetSpeakerAutoMuteFlag(&cur);
+    bool next = !cur;
+    Result rc = setsysSetSpeakerAutoMuteFlag(next);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool cycleHandheldSleepPlan(int* outNewPlan) {
+    if (!g_setsysOk) return false;
+    SetSysSleepSettings s {};
+    if (R_FAILED(setsysGetSleepSettings(&s))) return false;
+    s32 next = (s.handheld_sleep_plan + 1) % 6;
+    s.handheld_sleep_plan = next;
+    Result rc = setsysSetSleepSettings(&s);
+    if (outNewPlan) *outNewPlan = static_cast<int>(next);
+    return R_SUCCEEDED(rc);
+}
+
+bool cycleDockedSleepPlan(int* outNewPlan) {
+    if (!g_setsysOk) return false;
+    SetSysSleepSettings s {};
+    if (R_FAILED(setsysGetSleepSettings(&s))) return false;
+    s32 next = (s.console_sleep_plan + 1) % 6;
+    s.console_sleep_plan = next;
+    Result rc = setsysSetSleepSettings(&s);
+    if (outNewPlan) *outNewPlan = static_cast<int>(next);
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleSleepWhileMedia(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    SetSysSleepSettings s {};
+    if (R_FAILED(setsysGetSleepSettings(&s))) return false;
+    bool next = (s.flags & (1u << 0)) == 0;
+    if (next) s.flags |= (1u << 0);
+    else      s.flags &= ~(1u << 0);
+    Result rc = setsysSetSleepSettings(&s);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleWakeOnPowerChange(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    SetSysSleepSettings s {};
+    if (R_FAILED(setsysGetSleepSettings(&s))) return false;
+    bool next = (s.flags & (1u << 1)) == 0;
+    if (next) s.flags |= (1u << 1);
+    else      s.flags &= ~(1u << 1);
+    Result rc = setsysSetSleepSettings(&s);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleShowBatteryPercent(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    bool cur = true;
+    setsysGetBatteryPercentageFlag(&cur);
+    bool next = !cur;
+    Result rc = setsysSetBatteryPercentageFlag(next);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleClockAutoSync(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    bool cur = true;
+    setsysIsUserSystemClockAutomaticCorrectionEnabled(&cur);
+    bool next = !cur;
+    Result rc = setsysSetUserSystemClockAutomaticCorrectionEnabled(next);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool toggleWifiRadio(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    bool cur = true;
+    setsysGetWirelessLanEnableFlag(&cur);
+    bool next = !cur;
+    Result rc = setsysSetWirelessLanEnableFlag(next);
+    if (outNewState) *outNewState = next;
     return R_SUCCEEDED(rc);
 }
 
@@ -136,6 +360,222 @@ bool toggleBluetooth(bool* outNewState) {
     Result rc = setsysSetBluetoothEnableFlag(next);
     if (outNewState) *outNewState = next;
     return R_SUCCEEDED(rc);
+}
+
+bool toggleNfc(bool* outNewState) {
+    if (!g_setsysOk) return false;
+    bool cur = true;
+    setsysGetNfcEnableFlag(&cur);
+    bool next = !cur;
+    Result rc = setsysSetNfcEnableFlag(next);
+    if (outNewState) *outNewState = next;
+    return R_SUCCEEDED(rc);
+}
+
+bool togglePrimaryAlbumStorage(bool* outOnSd) {
+    if (!g_setsysOk) return false;
+    SetSysPrimaryAlbumStorage cur = SetSysPrimaryAlbumStorage_SdCard;
+    setsysGetPrimaryAlbumStorage(&cur);
+    SetSysPrimaryAlbumStorage next = (cur == SetSysPrimaryAlbumStorage_SdCard)
+        ? SetSysPrimaryAlbumStorage_Nand
+        : SetSysPrimaryAlbumStorage_SdCard;
+    Result rc = setsysSetPrimaryAlbumStorage(next);
+    if (outOnSd) *outOnSd = (next == SetSysPrimaryAlbumStorage_SdCard);
+    return R_SUCCEEDED(rc);
+}
+
+static u64 queryAppOccupiedBytes(u64 titleId) {
+    NsApplicationOccupiedSize occ {};
+    if (R_FAILED(nsCalculateApplicationOccupiedSize(titleId, &occ))) return 0;
+
+    // Horizon OS NsApplicationOccupiedSize stores 4 storage entries (32 bytes each):
+    // { u8 storageId, pad[7], u64 appSize, u64 patchSize, u64 aocSize } or total size fields.
+    // Summing valid entry fields (or extracting largest valid total < 1 TB) matches SwitchU cleanly.
+    struct OccEntry {
+        u8  storageId;
+        u8  pad[7];
+        u64 appSize;
+        u64 patchSize;
+        u64 aocSize;
+    };
+    static_assert(sizeof(OccEntry) * 4 == sizeof(occ.unk_x0), "OccEntry size check");
+    OccEntry entries[4] {};
+    std::memcpy(entries, occ.unk_x0, sizeof(entries));
+
+    u64 sum = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (entries[i].storageId == NcmStorageId_SdCard ||
+            entries[i].storageId == NcmStorageId_BuiltInUser ||
+            entries[i].storageId == NcmStorageId_GameCard) {
+            if (entries[i].appSize   < (1ULL << 40)) sum += entries[i].appSize;
+            if (entries[i].patchSize < (1ULL << 40)) sum += entries[i].patchSize;
+            if (entries[i].aocSize   < (1ULL << 40)) sum += entries[i].aocSize;
+        }
+    }
+    if (sum > 0) return sum;
+
+    u64 best = 0;
+    for (size_t off = 0; off + sizeof(u64) <= sizeof(occ.unk_x0); off += sizeof(u64)) {
+        u64 cand = 0;
+        std::memcpy(&cand, &occ.unk_x0[off], sizeof(cand));
+        if (cand > best && cand < (1ULL << 40)) best = cand;
+    }
+    return best;
+}
+
+static std::string queryAppStorageLocation(u64 titleId) {
+    NsApplicationContentMetaStatus statuses[64] {};
+    s32 count = 0;
+    if (R_FAILED(nsListApplicationContentMetaStatus(titleId, 0, statuses, 64, &count)) || count <= 0) {
+        return "Archived / Unknown";
+    }
+    bool onSd = false, onNand = false, onCard = false;
+    for (s32 i = 0; i < count; ++i) {
+        switch (static_cast<NcmStorageId>(statuses[i].storageID)) {
+            case NcmStorageId_SdCard:      onSd = true; break;
+            case NcmStorageId_BuiltInUser: onNand = true; break;
+            case NcmStorageId_GameCard:    onCard = true; break;
+            default: break;
+        }
+    }
+    if (onSd && onNand) return "SD + Console";
+    if (onSd)           return "microSD Card";
+    if (onNand)         return "Console Storage";
+    if (onCard)         return "Game Card";
+    return "Installed";
+}
+
+std::vector<SoftwareStorageEntry> scanSoftwareStorage(const std::vector<GameEntry>& games) {
+    std::vector<SoftwareStorageEntry> out;
+    out.reserve(games.size());
+    for (const auto& g : games) {
+        SoftwareStorageEntry e;
+        e.titleId        = g.titleId;
+        e.titleIdHex     = g.titleIdHex;
+        e.name           = g.name;
+        e.publisher      = g.publisher;
+        e.displayVersion = g.displayVersion;
+        e.storageLocation = queryAppStorageLocation(g.titleId);
+        e.sizeBytes      = queryAppOccupiedBytes(g.titleId);
+        out.push_back(std::move(e));
+    }
+    std::sort(out.begin(), out.end(), [](const SoftwareStorageEntry& a, const SoftwareStorageEntry& b) {
+        if (a.sizeBytes != b.sizeBytes) return a.sizeBytes > b.sizeBytes;
+        return a.name < b.name;
+    });
+    return out;
+}
+
+Result deleteSoftwareCompletely(u64 titleId) {
+    return nsDeleteApplicationCompletely(titleId);
+}
+
+Result archiveSoftware(u64 titleId) {
+    return nsDeleteApplicationEntity(titleId);
+}
+
+Result cleanupRedundantSoftware() {
+    return nsDeleteRedundantApplicationEntity();
+}
+
+std::vector<SaveDataEntry> scanSaveDataEntries(const std::vector<GameEntry>& games,
+                                               const std::vector<UserProfileEntry>& users) {
+    std::unordered_map<u64, std::string> titleNames;
+    for (const auto& g : games) {
+        titleNames[g.titleId] = g.name;
+    }
+
+    auto findUserName = [&](const AccountUid& uid) -> std::string {
+        for (const auto& u : users) {
+            if (u.uid.uid[0] == uid.uid[0] && u.uid.uid[1] == uid.uid[1]) {
+                return u.nickname;
+            }
+        }
+        return "Deleted / Other User";
+    };
+
+    std::vector<SaveDataEntry> out;
+    FsSaveDataInfoReader reader {};
+    if (R_FAILED(fsOpenSaveDataInfoReader(&reader, FsSaveDataSpaceId_All))) {
+        return out;
+    }
+
+    FsSaveDataInfo infos[64] {};
+    s64 totalRead = 0;
+    while (R_SUCCEEDED(fsSaveDataInfoReaderRead(&reader, infos, 64, &totalRead)) && totalRead > 0) {
+        for (s64 i = 0; i < totalRead; ++i) {
+            const auto& inf = infos[i];
+            // Only show application saves (never expose critical System saves!)
+            if (inf.application_id == 0) continue;
+            if (inf.save_data_type != FsSaveDataType_Account &&
+                inf.save_data_type != FsSaveDataType_Device &&
+                inf.save_data_type != FsSaveDataType_Cache &&
+                inf.save_data_type != FsSaveDataType_Bcat) {
+                continue;
+            }
+
+            SaveDataEntry e;
+            e.saveDataId      = inf.save_data_id;
+            e.applicationId   = inf.application_id;
+            e.titleIdHex      = formatTitleIdHex(inf.application_id);
+            e.saveDataType    = inf.save_data_type;
+            e.saveDataSpaceId = inf.save_data_space_id;
+            e.saveDataIndex   = inf.save_data_index;
+            e.uid             = inf.uid;
+            e.sizeBytes       = inf.size;
+
+            auto it = titleNames.find(inf.application_id);
+            if (it != titleNames.end()) {
+                e.gameName = it->second;
+            } else {
+                e.gameName = "Uninstalled Title (" + e.titleIdHex + ")";
+            }
+
+            switch (inf.save_data_type) {
+                case FsSaveDataType_Account:
+                    e.typeLabel  = "User Save";
+                    e.ownerLabel = findUserName(inf.uid);
+                    break;
+                case FsSaveDataType_Device:
+                    e.typeLabel  = "Device Save";
+                    e.ownerLabel = "All Users (Device)";
+                    break;
+                case FsSaveDataType_Cache:
+                    e.typeLabel  = "Cache Storage";
+                    e.ownerLabel = "Game Cache";
+                    break;
+                case FsSaveDataType_Bcat:
+                    e.typeLabel  = "BCAT Data";
+                    e.ownerLabel = "Event / Delivery Cache";
+                    break;
+                default:
+                    e.typeLabel  = "Save Data";
+                    e.ownerLabel = "System";
+                    break;
+            }
+
+            out.push_back(std::move(e));
+        }
+    }
+
+    fsSaveDataInfoReaderClose(&reader);
+
+    std::sort(out.begin(), out.end(), [](const SaveDataEntry& a, const SaveDataEntry& b) {
+        if (a.sizeBytes != b.sizeBytes) return a.sizeBytes > b.sizeBytes;
+        if (a.gameName != b.gameName) return a.gameName < b.gameName;
+        return a.ownerLabel < b.ownerLabel;
+    });
+    return out;
+}
+
+Result deleteSaveDataEntry(const SaveDataEntry& entry) {
+    // Prefer nsDeleteSaveData (HOS 6.0.0+), fallback to fsDeleteSaveDataFileSystemBySaveDataSpaceId
+    Result rc = nsDeleteSaveData(static_cast<FsSaveDataSpaceId>(entry.saveDataSpaceId), entry.saveDataId);
+    if (R_FAILED(rc)) {
+        rc = fsDeleteSaveDataFileSystemBySaveDataSpaceId(
+            static_cast<FsSaveDataSpaceId>(entry.saveDataSpaceId), entry.saveDataId);
+    }
+    return rc;
 }
 
 static Result runLibraryAppletSimple(AppletId id) {
@@ -172,7 +612,6 @@ Result openUserProfileApplet() {
 }
 
 static std::string normalizePcUrl(std::string input) {
-    // Trim leading/trailing whitespace
     while (!input.empty() && (input.front() == ' ' || input.front() == '\t')) input.erase(input.begin());
     while (!input.empty() && (input.back() == ' ' || input.back() == '\t' || input.back() == '/')) input.pop_back();
     if (input.empty()) return "";
@@ -181,7 +620,6 @@ static std::string normalizePcUrl(std::string input) {
         input = "http://" + input;
     }
 
-    // If user typed just an IP (e.g. 192.168.0.105) without a port, append default :8099
     size_t schemeEnd = input.find("://");
     size_t hostStart = (schemeEnd == std::string::npos) ? 0 : schemeEnd + 3;
     size_t slashPos  = input.find('/', hostStart);
@@ -224,6 +662,34 @@ bool promptPcServerUrl(const std::string& currentUrl, std::string& outNormalized
     return false;
 }
 
+bool promptConsoleNickname(const std::string& currentName, std::string& outNewName) {
+    if (!g_setsysOk) return false;
+    SwkbdConfig kbd {};
+    if (R_FAILED(swkbdCreate(&kbd, 0))) return false;
+
+    swkbdConfigMakePresetDefault(&kbd);
+    swkbdConfigSetHeaderText(&kbd, "Console Nickname");
+    swkbdConfigSetSubText(&kbd, "Enter a new name for this Nintendo Switch");
+    swkbdConfigSetInitialText(&kbd, currentName.c_str());
+    swkbdConfigSetOkButtonText(&kbd, "Save");
+    swkbdConfigSetStringLenMax(&kbd, 32);
+    swkbdConfigSetBlurBackground(&kbd, 1);
+
+    char buf[64] {};
+    Result rc = swkbdShow(&kbd, buf, sizeof(buf));
+    swkbdClose(&kbd);
+
+    if (R_SUCCEEDED(rc) && buf[0] != '\0') {
+        SetSysDeviceNickName nick {};
+        std::snprintf(nick.nickname, sizeof(nick.nickname), "%s", buf);
+        if (R_SUCCEEDED(setsysSetDeviceNickname(&nick))) {
+            outNewName = nick.nickname;
+            return true;
+        }
+    }
+    return false;
+}
+
 Result enterSleepMode() {
 #ifdef MONOLITH_QLAUNCH
     return appletStartSleepSequence(true);
@@ -254,7 +720,6 @@ Result rebootToHekate() {
         return MAKERESULT(Module_Libnx, LibnxError_IoError);
     }
 
-    // Atmosphere ams:bpc IRAM payload injection
     Service bpcAms {};
     rc = smGetService(&bpcAms, "bpc:ams");
     if (R_SUCCEEDED(rc)) {
@@ -274,6 +739,11 @@ Result rebootToHekate() {
 Result rebootConsole() {
     if (!g_spsmOk) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
     return spsmShutdown(true);
+}
+
+Result shutdownConsole() {
+    if (!g_spsmOk) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    return spsmShutdown(false);
 }
 
 } // namespace monolith
