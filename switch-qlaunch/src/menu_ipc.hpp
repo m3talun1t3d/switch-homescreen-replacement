@@ -35,9 +35,12 @@ struct MenuCommand {
 
 struct MenuLaunchState {
     u32 magic = 0x4D335453; // "M3TS"
-    u32 version = 1;
-    u64 activeTitleId = 0;  // Currently running/suspended ApplicationId (0 if none)
+    u32 version = 2;
+    u64 activeTitleId = 0;       // Currently running/suspended ApplicationId (0 if none)
     AccountUid activeUserUid {};
+    u64 lastFailedTitleId = 0;   // Non-zero if an app just exited with an error / failed to start
+    u32 lastFailedExitReason = 0;
+    u32 lastFailedTermRc = 0;
 };
 
 } // namespace monolith

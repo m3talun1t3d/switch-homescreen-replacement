@@ -375,41 +375,191 @@ void SoundEngine::synthesizeBuiltInSfx() {
 }
 
 void SoundEngine::synthesizeBuiltInAmbience() {
-    // Seamless 12-second lush dark-cinema harmonic pad (exact integer cycles over 12.0s => zero loop click!)
-    const double loopSec = 12.0;
+    // Seamless 24-second Nintendo console-style chill lounge BGM (8 bars @ 80 BPM, Fmaj9 progression)
+    // Layers: warm Rhodes electric piano chords + sparkling celesta melody + gentle plucked bass + circular stereo echo
+    // Zero continuous low-frequency drone/hum — pure melodic console ambience!
+    const double loopSec = 24.0;
+    const double beatSec = 0.75; // 80 BPM -> 1 bar = 3.0s, 8 bars = 24.0s
     const size_t n = static_cast<size_t>(loopSec * SAMPLE_RATE);
-    m_bgm.resize(n * 2);
 
-    // Exact multiples of 1/12 Hz so every partial wraps seamlessly at t = 12.0s!
-    auto quantFreq = [&](double hz) {
-        return std::round(hz * loopSec) / loopSec;
+    std::vector<float> bufL(n, 0.0f);
+    std::vector<float> bufR(n, 0.0f);
+
+    // Helper: warm Rhodes electric piano note (silky fundamental + soft bell tine transient, natural decay)
+    auto addRhodes = [&](double startSec, double freq, double durSec, double vel, double pan) {
+        const size_t startIdx = static_cast<size_t>(startSec * SAMPLE_RATE) % n;
+        const size_t len = static_cast<size_t>(durSec * SAMPLE_RATE);
+        const double gainL = vel * std::cos((pan * 0.5 + 0.5) * 1.57079632679);
+        const double gainR = vel * std::sin((pan * 0.5 + 0.5) * 1.57079632679);
+        for (size_t i = 0; i < len; ++i) {
+            double t = static_cast<double>(i) / SAMPLE_RATE;
+            double atk = (t < 0.016) ? (0.5 * (1.0 - std::cos((t / 0.016) * 3.141592653589793))) : 1.0;
+            double rel = (durSec - t < 0.08) ? ((durSec - t) / 0.08) : 1.0;
+            double envBody = atk * rel * std::exp(-t * 1.15);
+            double envTine = atk * std::exp(-t * 14.0);
+            double trem = 0.94 + 0.06 * std::sin(TWO_PI * 3.0 * t);
+
+            double s = (std::sin(TWO_PI * freq * t) * 0.76
+                      + std::sin(TWO_PI * freq * 2.0 * t) * 0.16 * std::exp(-t * 2.2)
+                      + std::sin(TWO_PI * freq * 3.0 * t) * 0.05 * std::exp(-t * 4.5)) * envBody * trem
+                      + std::sin(TWO_PI * freq * 7.0 * t) * 0.05 * envTine;
+
+            size_t idx = (startIdx + i) % n;
+            bufL[idx] += static_cast<float>(s * gainL);
+            bufR[idx] += static_cast<float>(s * gainR);
+        }
     };
-    const double fRoot = quantFreq(130.81); // C3
-    const double f5th  = quantFreq(196.00); // G3
-    const double f9th  = quantFreq(293.66); // D4
-    const double f3rd  = quantFreq(329.63); // E4
-    const double f7th  = quantFreq(493.88); // B4
 
-    const double lfo1 = 1.0 / loopSec;      // 1 full gentle breath per 12s
-    const double lfo2 = 2.0 / loopSec;      // 2 gentle shimmer swells per 12s
+    // Helper: crystal celesta / music-box console melody note
+    auto addCelesta = [&](double startSec, double freq, double durSec, double vel, double pan) {
+        const size_t startIdx = static_cast<size_t>(startSec * SAMPLE_RATE) % n;
+        const size_t len = static_cast<size_t>(durSec * SAMPLE_RATE);
+        const double gainL = vel * std::cos((pan * 0.5 + 0.5) * 1.57079632679);
+        const double gainR = vel * std::sin((pan * 0.5 + 0.5) * 1.57079632679);
+        for (size_t i = 0; i < len; ++i) {
+            double t = static_cast<double>(i) / SAMPLE_RATE;
+            double atk = (t < 0.006) ? (t / 0.006) : 1.0;
+            double rel = (durSec - t < 0.05) ? ((durSec - t) / 0.05) : 1.0;
+            double env1 = atk * rel * std::exp(-t * 2.6);
+            double env2 = atk * std::exp(-t * 7.5);
 
+            double s = std::sin(TWO_PI * freq * t) * 0.74 * env1
+                     + std::sin(TWO_PI * freq * 2.0 * t) * 0.20 * env2
+                     + std::sin(TWO_PI * freq * 3.0 * t) * 0.06 * std::exp(-t * 16.0);
+
+            size_t idx = (startIdx + i) % n;
+            bufL[idx] += static_cast<float>(s * gainL);
+            bufR[idx] += static_cast<float>(s * gainR);
+        }
+    };
+
+    // Helper: soft fingered plucked bass note (short musical decay, never a sustained hum!)
+    auto addPluckBass = [&](double startSec, double freq, double durSec, double vel) {
+        const size_t startIdx = static_cast<size_t>(startSec * SAMPLE_RATE) % n;
+        const size_t len = static_cast<size_t>(durSec * SAMPLE_RATE);
+        for (size_t i = 0; i < len; ++i) {
+            double t = static_cast<double>(i) / SAMPLE_RATE;
+            double atk = (t < 0.012) ? (t / 0.012) : 1.0;
+            double rel = (durSec - t < 0.04) ? ((durSec - t) / 0.04) : 1.0;
+            double env = atk * rel * std::exp(-t * 3.4);
+            double s = (std::sin(TWO_PI * freq * t) * 0.62
+                      + std::sin(TWO_PI * freq * 2.0 * t) * 0.30 * std::exp(-t * 4.5)
+                      + std::sin(TWO_PI * freq * 3.0 * t) * 0.08 * std::exp(-t * 9.0)) * env * vel;
+            size_t idx = (startIdx + i) % n;
+            bufL[idx] += static_cast<float>(s);
+            bufR[idx] += static_cast<float>(s);
+        }
+    };
+
+    // 8-bar chill Nintendo lounge progression (Fmaj9 -> Em7 -> Dm9 -> Cmaj9 -> Bbmaj9 -> Am7 -> Gm9 -> C9sus4)
+    struct BarChord {
+        double bassHz;
+        double tones[4];
+    };
+    const BarChord chords[8] = {
+        { 174.61, { 349.23, 440.00, 523.25, 659.25 } }, // Bar 0: Fmaj9 (F4, A4, C5, E5)
+        { 164.81, { 329.63, 392.00, 493.88, 587.33 } }, // Bar 1: Em7   (E4, G4, B4, D5)
+        { 146.83, { 293.66, 349.23, 440.00, 523.25 } }, // Bar 2: Dm9   (D4, F4, A4, C5)
+        { 130.81, { 261.63, 329.63, 392.00, 587.33 } }, // Bar 3: Cmaj9 (C4, E4, G4, D5)
+        { 116.54, { 293.66, 349.23, 440.00, 523.25 } }, // Bar 4: Bbmaj9(D4, F4, A4, C5)
+        { 110.00, { 261.63, 329.63, 392.00, 523.25 } }, // Bar 5: Am7   (C4, E4, G4, C5)
+        { 196.00, { 293.66, 349.23, 440.00, 587.33 } }, // Bar 6: Gm9   (D4, F4, A4, D5)
+        { 130.81, { 261.63, 329.63, 466.16, 587.33 } }  // Bar 7: C9    (C4, E4, Bb4, D5)
+    };
+
+    for (int bar = 0; bar < 8; ++bar) {
+        double barStart = bar * 4.0 * beatSec;
+        // Soft plucked bass on beat 1 and gentle bounce on beat 3.5
+        addPluckBass(barStart,                    chords[bar].bassHz, 0.85, 0.14);
+        addPluckBass(barStart + 2.5 * beatSec,    chords[bar].bassHz * 1.5, 0.55, 0.075);
+
+        // Gently rolled Rhodes chord on beat 1
+        for (int k = 0; k < 4; ++k) {
+            double pan = -0.35 + 0.23 * k;
+            addRhodes(barStart + k * 0.032, chords[bar].tones[k], 2.55, 0.105, pan);
+        }
+        // Soft rhythmic Rhodes echo voicing on beat 3
+        addRhodes(barStart + 2.0 * beatSec,        chords[bar].tones[1], 1.35, 0.055, -0.20);
+        addRhodes(barStart + 2.0 * beatSec + 0.02, chords[bar].tones[3], 1.35, 0.058,  0.25);
+    }
+
+    // Gentle, memorable celesta console melody (beat index in 0..32, freq Hz, duration sec, velocity, pan)
+    struct MelodyNote {
+        double beat;
+        double hz;
+        double dur;
+        double vel;
+        double pan;
+    };
+    const MelodyNote melody[] = {
+        // Phrase 1 (Bars 1-2: Fmaj9 -> Em7)
+        {  0.5, 1046.50, 1.10, 0.095,  0.22 }, // C6
+        {  1.5, 1174.66, 0.85, 0.085, -0.18 }, // D6
+        {  2.5, 1318.51, 1.40, 0.100,  0.28 }, // E6
+        {  4.0,  987.77, 1.10, 0.085, -0.24 }, // B5
+        {  5.5,  880.00, 0.95, 0.080,  0.15 }, // A5
+        {  6.5,  783.99, 1.45, 0.085, -0.15 }, // G5
+
+        // Phrase 2 (Bars 3-4: Dm9 -> Cmaj9)
+        {  8.5,  880.00, 1.00, 0.090,  0.20 }, // A5
+        {  9.5, 1046.50, 0.90, 0.095, -0.22 }, // C6
+        { 10.5, 1174.66, 1.35, 0.095,  0.25 }, // D6
+        { 12.0, 1046.50, 1.15, 0.085, -0.20 }, // C6
+        { 13.5,  783.99, 1.55, 0.080,  0.18 }, // G5
+
+        // Phrase 3 (Bars 5-6: Bbmaj9 -> Am7)
+        { 16.5, 1046.50, 1.05, 0.092, -0.25 }, // C6
+        { 17.5, 1174.66, 0.95, 0.090,  0.24 }, // D6
+        { 18.5, 1396.91, 1.45, 0.095, -0.22 }, // F6
+        { 20.0, 1318.51, 1.10, 0.088,  0.26 }, // E6
+        { 21.5, 1046.50, 1.05, 0.082, -0.18 }, // C6
+        { 22.5,  880.00, 1.35, 0.080,  0.16 }, // A5
+
+        // Phrase 4 (Bars 7-8: Gm9 -> C9 resolving home into Fmaj9)
+        { 24.5,  932.33, 1.05, 0.088,  0.22 }, // Bb5
+        { 25.5,  880.00, 0.95, 0.084, -0.20 }, // A5
+        { 26.5,  783.99, 1.35, 0.086,  0.24 }, // G5
+        { 28.5,  880.00, 1.00, 0.088, -0.22 }, // A5
+        { 29.5, 1046.50, 1.00, 0.092,  0.20 }, // C6
+        { 30.5,  783.99, 1.35, 0.082, -0.15 }  // G5 (gentle cadence into Fmaj9)
+    };
+    for (const auto& m : melody) {
+        addCelesta(m.beat * beatSec, m.hz, m.dur, m.vel, m.pan);
+    }
+
+    // Circular stereo ping-pong echo/reverb (two passes around the 24s ring -> seamless wrap!)
+    const size_t delayL = static_cast<size_t>(0.375 * SAMPLE_RATE); // 8th-note left echo
+    const size_t delayR = static_cast<size_t>(0.5625 * SAMPLE_RATE); // dotted-8th right echo
+    std::vector<float> wetL(n, 0.0f);
+    std::vector<float> wetR(n, 0.0f);
+    float lpL = 0.0f, lpR = 0.0f;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (size_t i = 0; i < n; ++i) {
+            size_t srcL = (i + n - delayL) % n;
+            size_t srcR = (i + n - delayR) % n;
+            float inL = bufL[srcL] * 0.24f + wetR[srcL] * 0.26f;
+            float inR = bufR[srcR] * 0.24f + wetL[srcR] * 0.26f;
+            // Warm gentle low-pass damping on echoes
+            lpL += 0.22f * (inL - lpL);
+            lpR += 0.22f * (inR - lpR);
+            wetL[i] = lpL;
+            wetR[i] = lpR;
+        }
+    }
+
+    // Mix dry + lush stereo reverb and normalize to gentle console background volume (~0.24 peak)
+    float peak = 0.001f;
     for (size_t i = 0; i < n; ++i) {
-        double t = static_cast<double>(i) / SAMPLE_RATE;
-        double breath = 0.72 + 0.28 * std::sin(TWO_PI * lfo1 * t);
-        double shimmerL = 0.65 + 0.35 * std::sin(TWO_PI * lfo2 * t);
-        double shimmerR = 0.65 + 0.35 * std::cos(TWO_PI * lfo2 * t);
+        bufL[i] += wetL[i];
+        bufR[i] += wetR[i];
+        peak = std::max(peak, std::max(std::fabs(bufL[i]), std::fabs(bufR[i])));
+    }
+    const float scale = 0.24f / peak;
 
-        double base = std::sin(TWO_PI * fRoot * t) * 0.42
-                    + std::sin(TWO_PI * f5th  * t) * 0.28;
-        double padL = (base + std::sin(TWO_PI * f9th * t) * 0.16 * shimmerL
-                            + std::sin(TWO_PI * f3rd * t) * 0.10 * shimmerR
-                            + std::sin(TWO_PI * f7th * t) * 0.05 * shimmerL) * breath * 0.075;
-        double padR = (base + std::sin(TWO_PI * f9th * t) * 0.16 * shimmerR
-                            + std::sin(TWO_PI * f3rd * t) * 0.10 * shimmerL
-                            + std::sin(TWO_PI * f7th * t) * 0.05 * shimmerR) * breath * 0.075;
-
-        m_bgm[i * 2]     = clampS16(static_cast<float>(padL));
-        m_bgm[i * 2 + 1] = clampS16(static_cast<float>(padR));
+    m_bgm.resize(n * 2);
+    for (size_t i = 0; i < n; ++i) {
+        m_bgm[i * 2]     = clampS16(bufL[i] * scale);
+        m_bgm[i * 2 + 1] = clampS16(bufR[i] * scale);
     }
 }
 

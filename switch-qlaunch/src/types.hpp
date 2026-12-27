@@ -192,4 +192,15 @@ struct SaveDataEntry {
     u64 sizeBytes = 0;
 };
 
+struct SysmoduleEntry {
+    u64 programId = 0;           // 64-bit Program ID from folder name under /atmosphere/contents/
+    u64 altProgramId = 0;        // Optional "tid" from toolbox.json if different
+    std::string folderName;      // Exact directory name under /atmosphere/contents/
+    std::string name;            // Display name from toolbox.json (or folderName)
+    std::string version;         // Optional version string from toolbox.json
+    bool requiresReboot = false; // Whether toolbox.json marks requires_reboot=true
+    bool running = false;        // Currently running in background (pmdmntGetProcessId)
+    bool bootEnabled = false;    // flags/boot2.flag exists
+};
+
 } // namespace monolith

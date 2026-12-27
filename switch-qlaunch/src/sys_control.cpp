@@ -3,9 +3,15 @@
 
 #include <algorithm>
 #include <arpa/inet.h>
-#include <sys/socket.h>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <dirent.h>
+#include <fstream>
+#include <sstream>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unordered_map>
 
@@ -576,6 +582,163 @@ Result deleteSaveDataEntry(const SaveDataEntry& entry) {
             static_cast<FsSaveDataSpaceId>(entry.saveDataSpaceId), entry.saveDataId);
     }
     return rc;
+}
+
+static bool pathExists(const std::string& p) {
+    struct stat st {};
+    return stat(p.c_str(), &st) == 0;
+}
+
+static std::string extractSimpleJsonString(const std::string& body, const std::string& key) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return "";
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return "";
+    pos = body.find('"', pos);
+    if (pos == std::string::npos) return "";
+    size_t end = body.find('"', pos + 1);
+    if (end == std::string::npos) return "";
+    return body.substr(pos + 1, end - pos - 1);
+}
+
+static bool extractSimpleJsonBool(const std::string& body, const std::string& key, bool fallback) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    while (pos + 1 < body.size() && (body[pos + 1] == ' ' || body[pos + 1] == '\t')) ++pos;
+    if (body.compare(pos + 1, 4, "true") == 0) return true;
+    if (body.compare(pos + 1, 5, "false") == 0) return false;
+    return fallback;
+}
+
+static bool isHex16(const std::string& s) {
+    if (s.size() != 16) return false;
+    for (char c : s) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+
+std::vector<SysmoduleEntry> scanSysmodules() {
+    std::vector<SysmoduleEntry> out;
+    DIR* dir = opendir("sdmc:/atmosphere/contents");
+    if (!dir) return out;
+
+    bool dmntOk = R_SUCCEEDED(pmdmntInitialize());
+
+    struct dirent* ent = nullptr;
+    while ((ent = readdir(dir)) != nullptr) {
+        std::string folder = ent->d_name;
+        if (folder == "." || folder == "..") continue;
+        if (!isHex16(folder)) continue;
+
+        u64 tid = std::strtoull(folder.c_str(), nullptr, 16);
+        // Never expose Monolith's own homescreen applets in the Sysmodules toggle list
+        if (tid == 0x0100000000001000ULL ||
+            tid == 0x010000000000100BULL ||
+            tid == 0x0100000000001042ULL) {
+            continue;
+        }
+
+        std::string base = "sdmc:/atmosphere/contents/" + folder;
+        std::string exefsPath   = base + "/exefs.nsp";
+        std::string toolboxPath = base + "/toolbox.json";
+        std::string bootFlag    = base + "/flags/boot2.flag";
+
+        // Only treat folders with exefs.nsp AND (toolbox.json or boot2.flag) as Atmosphere sysmodules
+        if (!pathExists(exefsPath)) continue;
+        bool hasToolbox  = pathExists(toolboxPath);
+        bool bootEnabled = pathExists(bootFlag);
+        if (!hasToolbox && !bootEnabled) continue;
+
+        SysmoduleEntry e {};
+        e.programId   = tid;
+        e.folderName  = folder;
+        e.name        = folder;
+        e.bootEnabled = bootEnabled;
+
+        if (hasToolbox) {
+            std::ifstream tf(toolboxPath);
+            if (tf.is_open()) {
+                std::stringstream ss;
+                ss << tf.rdbuf();
+                std::string body = ss.str();
+                std::string nm = extractSimpleJsonString(body, "name");
+                if (!nm.empty()) e.name = nm;
+                e.version = extractSimpleJsonString(body, "version");
+                e.requiresReboot = extractSimpleJsonBool(body, "requires_reboot", false);
+                std::string altTidStr = extractSimpleJsonString(body, "tid");
+                if (isHex16(altTidStr)) {
+                    u64 altTid = std::strtoull(altTidStr.c_str(), nullptr, 16);
+                    if (altTid != tid) e.altProgramId = altTid;
+                }
+            }
+        }
+
+        if (dmntOk) {
+            u64 pid = 0;
+            if (R_SUCCEEDED(pmdmntGetProcessId(&pid, e.programId)) && pid != 0) {
+                e.running = true;
+            } else if (e.altProgramId != 0 &&
+                       R_SUCCEEDED(pmdmntGetProcessId(&pid, e.altProgramId)) && pid != 0) {
+                e.running = true;
+            }
+        }
+
+        out.push_back(std::move(e));
+    }
+
+    if (dmntOk) pmdmntExit();
+    closedir(dir);
+
+    std::sort(out.begin(), out.end(), [](const SysmoduleEntry& a, const SysmoduleEntry& b) {
+        if (a.running != b.running) return a.running > b.running;
+        return a.name < b.name;
+    });
+    return out;
+}
+
+Result startSysmodule(u64 programId) {
+    if (programId == 0) return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    Result rc = pmshellInitialize();
+    if (R_FAILED(rc)) return rc;
+
+    NcmProgramLocation loc {};
+    loc.program_id = programId;
+    loc.storageID  = NcmStorageId_None;
+    u64 pid = 0;
+    rc = pmshellLaunchProgram(0, &loc, &pid);
+    pmshellExit();
+    return rc;
+}
+
+Result stopSysmodule(u64 programId) {
+    if (programId == 0) return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    Result rc = pmshellInitialize();
+    if (R_FAILED(rc)) return rc;
+
+    rc = pmshellTerminateProgram(programId);
+    pmshellExit();
+    return rc;
+}
+
+bool setSysmoduleBootFlag(const std::string& folderName, bool enable) {
+    if (folderName.empty()) return false;
+    std::string flagsDir = "sdmc:/atmosphere/contents/" + folderName + "/flags";
+    std::string flagPath = flagsDir + "/boot2.flag";
+    if (enable) {
+        mkdir(flagsDir.c_str(), 0777);
+        FILE* f = std::fopen(flagPath.c_str(), "wb");
+        if (!f) return false;
+        std::fclose(f);
+        return true;
+    } else {
+        std::remove(flagPath.c_str());
+        return !pathExists(flagPath);
+    }
 }
 
 static Result runLibraryAppletSimple(AppletId id) {

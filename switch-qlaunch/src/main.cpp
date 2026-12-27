@@ -132,16 +132,29 @@ int main(int argc, char* argv[]) {
         appletStorageClose(&argsSt);
     }
 
-    // Pop optional MenuLaunchState (currently running/suspended game info)
+    // Pop optional MenuLaunchState (currently running/suspended game + last launch/exit error)
     u64 runningTitleId = 0;
     AccountUid runningUserUid {};
+    u64 lastFailedTitleId = 0;
+    u32 lastFailedExitReason = 0;
+    u32 lastFailedTermRc = 0;
     AppletStorage stateSt {};
     if (R_SUCCEEDED(appletPopInData(&stateSt))) {
+        s64 stSize = 0;
         monolith::MenuLaunchState state {};
-        if (R_SUCCEEDED(appletStorageRead(&stateSt, 0, &state, sizeof(state))) &&
-            state.magic == 0x4D335453) {
-            runningTitleId = state.activeTitleId;
-            runningUserUid = state.activeUserUid;
+        if (R_SUCCEEDED(appletStorageGetSize(&stateSt, &stSize)) && stSize >= 24) {
+            size_t toRead = static_cast<size_t>(stSize);
+            if (toRead > sizeof(state)) toRead = sizeof(state);
+            if (R_SUCCEEDED(appletStorageRead(&stateSt, 0, &state, toRead)) &&
+                state.magic == 0x4D335453) {
+                runningTitleId = state.activeTitleId;
+                runningUserUid = state.activeUserUid;
+                if (state.version >= 2 && toRead >= sizeof(state)) {
+                    lastFailedTitleId = state.lastFailedTitleId;
+                    lastFailedExitReason = state.lastFailedExitReason;
+                    lastFailedTermRc = state.lastFailedTermRc;
+                }
+            }
         }
         appletStorageClose(&stateSt);
     }
@@ -184,6 +197,7 @@ int main(int argc, char* argv[]) {
         monolith::MonolithCinemaUI ui;
 #ifdef MONOLITH_MENU_APPLET
         ui.setRunningApplication(runningTitleId, runningUserUid);
+        ui.setLastFailedApplication(lastFailedTitleId, lastFailedExitReason, lastFailedTermRc);
 #endif
         if (ui.init()) {
             logBoot("UI init OK, entering main loop");

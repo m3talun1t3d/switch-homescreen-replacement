@@ -11,8 +11,8 @@ A modern Smart TV / cinema-style **Nintendo Switch Home Menu (`qlaunch`) replace
 ## Features
 
 - **Monolith Cinema UI (60 FPS SDL2):** Full-bleed crossfading game hero artwork (with decoupled 30-second ambient hero showcase rotation that never moves your game selector), SDF anti-aliased frosted glass pills, glowing focus halos, box art showcase, and responsive controller + full touchscreen support (1:1 finger shelf scrolling & tap targets).
-- **Cinema UI Sound Effects & Background Ambience:** Built-in synthesized cinema UI sound effects and seamless dark-ambient background soundscape via SDL2 audio (toggleable independently in **System → Display & Audio**), plus optional custom `.wav` overrides in `SD:\monolith\sfx\` (`move.wav`, `tab.wav`, `select.wav`, `back.wav`, `launch.wav`, `favorite.wav`, `warn.wav`, `bgm.wav`).
-- **Reliable Game Launching & Save Data Initialization:** Automatically touches installed titles via `ns` and pre-creates any missing Account, Device, Temporary, Cache, or BCAT save data containers before launching — matching Horizon OS `qlaunch` behavior so games never crash with `2002-1002` on first launch. Includes a caller guard so in-game `LibAppletShop` calls exit cleanly.
+- **Cinema UI Sound Effects & Console Lounge Background Music:** Built-in synthesized UI chimes and a seamless 24-second Nintendo lounge background soundtrack (Rhodes electric piano chords, celesta melody, soft plucked bass, and circular stereo echo via SDL2 audio — toggleable independently in **System → Display & Audio**), plus optional custom `.wav` overrides in `SD:\monolith\sfx\` (`move.wav`, `tab.wav`, `select.wav`, `back.wav`, `launch.wav`, `favorite.wav`, `warn.wav`, `bgm.wav`).
+- **Reliable Game Launching, Save Data Initialization & Error Diagnostics:** Automatically touches installed titles via `ns` and pre-creates any missing Account, Device, Temporary, Cache, or BCAT save data containers before launching — matching Horizon OS `qlaunch` behavior so games never crash with `2002-1002` on first launch. Includes an in-game `LibAppletShop` caller guard and a centered **Unable to Launch Software** modal that decodes and explains any Horizon OS `2XXX-YYYY` error code (such as `2002-4075` corrupted data) right on screen.
 - **Stock-Style Multi-User Selection Modal:** Automatically lists all Nintendo Switch user profiles (up to 8) with their real nicknames and character/Mii JPEG avatars, remembers your last used profile, resumes cleanly when re-selecting the active game + user, and skips automatically on single-user consoles.
 - **Suspended Game Management & Native Sleep:**
   - Press **`HOME`** mid-game to suspend and return cleanly to the homescreen with an emerald **`PLAYING`** indicator, **`▶ Resume Game`**, and **`✕ Close Software`** controls.
@@ -25,10 +25,11 @@ A modern Smart TV / cinema-style **Nintendo Switch Home Menu (`qlaunch`) replace
 - **Home Network (LAN) Game Catalog & Metadata Sync:**
   - Companion PC server (`pc-server/`) scans your local Switch game library (`.nsp`, `.nsz`, `.xci`), groups Base + latest Update + DLC into a single entry per title, detects what is already installed vs. missing updates/DLC, and serves HD eShop banners, box art, descriptions, and genres over your local Wi-Fi.
   - Built-in web upload page served directly from your Switch on port `8080`.
-- **Full 6-Category Switch System Settings & Native Applets:**
+- **Full 7-Category Switch System Settings, Sysmodules Manager & Native Applets:**
   - **Software & Data Management:** View per-title storage usage (microSD / Console Storage / Game Card), **Archive Software** (keeps save data), **Delete Software**, and **Clean Up Redundant Data**.
   - **Save Data Management:** Browse all User, Device, Cache, and BCAT save data entries across profiles and delete individual saves with confirmation dialogs.
-  - **Display & Audio, Sleep & Battery, Network & Applets, Console & Power:** Brightness, Auto-Brightness, TV Resolution, RGB Range, TV Match Power State, Burn-In Reduction, Touch Sensitivity, Speaker Auto-Mute, UI SFX & Background Ambience toggles, Handheld/Docked Auto-Sleep timers, Battery %, Auto Clock Sync, Airplane/Wi-Fi/Bluetooth/NFC controls, Album save location, Console Nickname editor, Wi-Fi/Controllers/Album/User applets, Sleep, Shutdown, Restart, and **Reboot directly to Hekate** (`bpc:ams`).
+  - **Background Sysmodules Manager:** Lists installed Atmosphère sysmodules from `/atmosphere/contents/`, shows live running status (`pm:dmnt`), lets you **Start / Stop** hot-toggleable sysmodules live (`pm:shell`), and toggles auto-start on boot (`flags/boot2.flag`) directly from the homescreen.
+  - **Display & Audio, Sleep & Battery, Network & Applets, Console & Power:** Brightness, Auto-Brightness, TV Resolution, RGB Range, TV Match Power State, Burn-In Reduction, Touch Sensitivity, Speaker Auto-Mute, UI SFX & Background Music toggles, Handheld/Docked Auto-Sleep timers, Battery %, Auto Clock Sync, Airplane/Wi-Fi/Bluetooth/NFC controls, Album save location, Console Nickname editor, Wi-Fi/Controllers/Album/User applets, Sleep, Shutdown, Restart, and **Reboot directly to Hekate** (`bpc:ams`).
 - **Standalone `.nro` Test Build:** Try the entire UI safely from `hbmenu` before enabling the full `qlaunch` replacement.
 
 ---
@@ -71,10 +72,10 @@ Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet m
 > **Requirement:** Nintendo Switch running **Atmosphère** + **Hekate** (EmuNAND recommended).
 
 ### 1. Test Safely First (Optional)
-Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.2-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
+Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.3-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
 
 ### 2. Full Home Screen Replacement (`qlaunch`)
-1. Download and extract **`Switch-Homescreen-Replacement-v1.0.2-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
+1. Download and extract **`Switch-Homescreen-Replacement-v1.0.3-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
    - This installs `atmosphere/contents/0100000000001000/exefs.nsp`, `010000000000100B/exefs.nsp`, `0100000000001042/exefs.nsp`, `switch/MonolithNX/MonolithNX.nro`, `monolith/hbmenu_trampoline.nro`, and `monolith/config.json`.
    - *(Note: If you already have a `monolith/config.json`, keep your existing one.)*
 2. **Enable Direct Homebrew `.nro` Launching (2-step safe setup):**

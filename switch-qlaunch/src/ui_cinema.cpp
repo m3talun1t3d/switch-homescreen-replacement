@@ -143,6 +143,51 @@ void MonolithCinemaUI::loadAssetsAndData() {
 
     m_installer.start(m_cfg.webUploadPort);
     m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
+
+    // If a game just failed to start or crashed on exit, open a clear Switch-style Error Popup Modal!
+    if (m_lastFailedTitleId != 0 && (m_lastFailedTermRc != 0 || m_lastFailedExitReason != 0)) {
+        std::string gameName;
+        m_errorModalGameIdx = -1;
+        for (int i = 0; i < static_cast<int>(m_games.size()); ++i) {
+            if (m_games[i].titleId == m_lastFailedTitleId) {
+                gameName = m_games[i].name;
+                m_errorModalGameIdx = i;
+                m_gameIdx = i;
+                m_heroGameIdx = i;
+                break;
+            }
+        }
+        if (gameName.empty()) {
+            char tidBuf[24];
+            std::snprintf(tidBuf, sizeof(tidBuf), "%016llX", static_cast<unsigned long long>(m_lastFailedTitleId));
+            gameName = tidBuf;
+        }
+        m_errorModalTitle = gameName;
+        if (m_lastFailedTermRc != 0) {
+            u32 mod  = 2000u + R_MODULE(m_lastFailedTermRc);
+            u32 desc = R_DESCRIPTION(m_lastFailedTermRc);
+            char codeBuf[48];
+            std::snprintf(codeBuf, sizeof(codeBuf), "Error Code: %04u-%04u  (0x%08X)", mod, desc, m_lastFailedTermRc);
+            m_errorModalCode = codeBuf;
+            if (mod == 2002 && desc == 4075) {
+                m_errorModalBody = "Corrupted software, update, or DLC data detected (SHA-256 hash mismatch). Delete this software under System > Software & Data (your save data is kept) and reinstall it from a verified copy.";
+            } else if (mod == 2002 && desc == 1002) {
+                m_errorModalBody = "A required game file or save data container could not be found (Fs::ResultTargetNotFound). Check your install or SD card.";
+            } else if (mod == 2016 || (mod == 2155 && desc == 8007)) {
+                m_errorModalBody = "Title signature or ticket verification failed. Ensure Atmosphère patches / sigpatches match your firmware and reinstall the title if needed.";
+            } else {
+                m_errorModalBody = "The software was closed because an error occurred (exitReason=" + std::to_string(m_lastFailedExitReason) + "). Check /monolith/boot.log or /atmosphere/crash_reports/ for details.";
+            }
+        } else {
+            m_errorModalCode = "Unexpected Exit (Reason " + std::to_string(m_lastFailedExitReason) + ")";
+            m_errorModalBody = "The software closed unexpectedly before starting. Check /monolith/boot.log or /atmosphere/crash_reports/ for details.";
+        }
+        m_errorModalOpen = true;
+        m_sound.play(SfxId::Warn);
+        m_lastFailedTitleId = 0;
+        m_lastFailedExitReason = 0;
+        m_lastFailedTermRc = 0;
+    }
 }
 
 void MonolithCinemaUI::reloadInstalledGames() {
@@ -238,10 +283,10 @@ void MonolithCinemaUI::ensureUserTexture(UserProfileEntry& u) {
     if (surf) SDL_FreeSurface(surf);
 }
 
-void MonolithCinemaUI::showToast(const std::string& msg, SDL_Color accent) {
+void MonolithCinemaUI::showToast(const std::string& msg, SDL_Color accent, double durationSec) {
     m_toastMsg = msg;
     m_toastColor = accent;
-    m_toastTimer = 3.2;
+    m_toastTimer = durationSec;
 }
 
 void MonolithCinemaUI::editPcServerAddress() {
@@ -1079,6 +1124,7 @@ void MonolithCinemaUI::refreshStorageAndSaves(bool force) {
     m_sys = querySystemStatus();
     m_softwareStorage = scanSoftwareStorage(m_games);
     m_saveEntries = scanSaveDataEntries(m_games, m_users);
+    m_sysmodules = scanSysmodules();
     m_storageLoaded = true;
     if (m_sysSoftwareIdx >= static_cast<int>(m_softwareStorage.size())) {
         m_sysSoftwareIdx = std::max(0, static_cast<int>(m_softwareStorage.size()) - 1);
@@ -1086,6 +1132,76 @@ void MonolithCinemaUI::refreshStorageAndSaves(bool force) {
     auto filt = getFilteredSaveEntries();
     if (m_sysSaveIdx >= static_cast<int>(filt.size())) {
         m_sysSaveIdx = std::max(0, static_cast<int>(filt.size()) - 1);
+    }
+    if (m_sysModuleIdx >= static_cast<int>(m_sysmodules.size())) {
+        m_sysModuleIdx = std::max(0, static_cast<int>(m_sysmodules.size()) - 1);
+    }
+}
+
+void MonolithCinemaUI::refreshSysmodules() {
+    m_sysmodules = scanSysmodules();
+    if (m_sysModuleIdx >= static_cast<int>(m_sysmodules.size())) {
+        m_sysModuleIdx = std::max(0, static_cast<int>(m_sysmodules.size()) - 1);
+    }
+}
+
+void MonolithCinemaUI::toggleSysmoduleLive(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(m_sysmodules.size())) return;
+    auto mod = m_sysmodules[idx];
+    if (mod.requiresReboot) {
+        // Reboot-required sysmodules (like MissionControl) toggle boot2.flag instead of hot-spawning
+        bool nextBoot = !mod.bootEnabled;
+        if (setSysmoduleBootFlag(mod.folderName, nextBoot)) {
+            m_sound.play(SfxId::Select);
+            refreshSysmodules();
+            showToast(mod.name + (nextBoot ? ": Auto-boot ON (reboot to start)" : ": Auto-boot OFF (reboot to disable)"), COL_GOLD, 4.5);
+        } else {
+            m_sound.play(SfxId::Warn);
+            showToast("Failed to update boot flag for " + mod.name, COL_CRIMSON);
+        }
+        return;
+    }
+
+    if (mod.running) {
+        Result rc = stopSysmodule(mod.programId);
+        if (R_FAILED(rc) && mod.altProgramId != 0) rc = stopSysmodule(mod.altProgramId);
+        refreshSysmodules();
+        if (R_SUCCEEDED(rc)) {
+            m_sound.play(SfxId::Back);
+            showToast("Stopped sysmodule: " + mod.name, COL_GOLD);
+        } else {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "0x%08X", rc);
+            m_sound.play(SfxId::Warn);
+            showToast("Could not stop " + mod.name + " (" + buf + ")", COL_CRIMSON);
+        }
+    } else {
+        Result rc = startSysmodule(mod.programId);
+        refreshSysmodules();
+        if (R_SUCCEEDED(rc)) {
+            m_sound.play(SfxId::Select);
+            showToast("Started sysmodule: " + mod.name, COL_EMERALD);
+        } else {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "0x%08X", rc);
+            m_sound.play(SfxId::Warn);
+            showToast("Could not start " + mod.name + " (" + buf + ")", COL_CRIMSON);
+        }
+    }
+}
+
+void MonolithCinemaUI::toggleSysmoduleBoot(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(m_sysmodules.size())) return;
+    const auto& mod = m_sysmodules[idx];
+    bool nextBoot = !mod.bootEnabled;
+    if (setSysmoduleBootFlag(mod.folderName, nextBoot)) {
+        m_sound.play(SfxId::Select);
+        refreshSysmodules();
+        showToast(mod.name + " auto-boot at startup: " + (nextBoot ? "ON" : "OFF"),
+                  nextBoot ? COL_EMERALD : COL_GOLD);
+    } else {
+        m_sound.play(SfxId::Warn);
+        showToast("Failed to write boot2.flag for " + mod.name, COL_CRIMSON);
     }
 }
 
@@ -1180,7 +1296,8 @@ void MonolithCinemaUI::renderSystemPage() {
         "Display & Audio",
         "Sleep & Battery",
         "Network & Applets",
-        "Console & Power"
+        "Console & Power",
+        "Sysmodules"
     };
     const char* catSubs[] = {
         "Games, Sizes & Uninstall",
@@ -1188,26 +1305,27 @@ void MonolithCinemaUI::renderSystemPage() {
         "Screen, TV & Sound",
         "Auto-Sleep & Clock",
         "Wi-Fi, BT, NFC & Apps",
-        "Info, PC Server & Power"
+        "Info, PC Server & Power",
+        "Background Services & Boot"
     };
 
     int sideX = 44, sideY = 90, sideW = 246, sideH = 568;
     m_gfx.drawRoundedBox(sideX, sideY, sideW, sideH, 18, COL_CARD, COL_BORDER, 1);
-    drawText("SYSTEM SETTINGS", sideX + 18, sideY + 16, m_fontMicro, COL_GOLD);
+    drawText("SYSTEM SETTINGS", sideX + 18, sideY + 14, m_fontMicro, COL_GOLD);
 
-    int cy = sideY + 46;
-    for (int i = 0; i < 6; ++i) {
+    int cy = sideY + 42;
+    for (int i = 0; i < 7; ++i) {
         bool selected = (m_sysCategory == i);
         bool focused  = selected && !m_sysInPane;
         SDL_Color bg = focused ? SDL_Color{245, 158, 11, 46}
                                : (selected ? SDL_Color{255, 255, 255, 26} : SDL_Color{255, 255, 255, 8});
         SDL_Color bd = focused ? COL_GOLD : (selected ? COL_WHITE : COL_BORDER_SOFT);
-        m_gfx.drawRoundedBox(sideX + 12, cy, sideW - 24, 72, 14, bg, bd, selected ? 2 : 1,
+        m_gfx.drawRoundedBox(sideX + 12, cy, sideW - 24, 66, 13, bg, bd, selected ? 2 : 1,
                              focused ? COL_GOLD_GLOW : SDL_Color{0, 0, 0, 0}, focused ? 10 : 0);
-        drawText(categories[i], sideX + 24, cy + 14, m_fontBody, selected ? COL_WHITE : COL_MUTED, sideW - 44);
-        drawText(catSubs[i], sideX + 24, cy + 40, m_fontMicro, focused ? COL_GOLD : COL_DIM, sideW - 44);
-        m_hitRects.push_back({{sideX + 12, cy, sideW - 24, 72}, TouchTarget::SysCategory, i});
-        cy += 82;
+        drawText(categories[i], sideX + 24, cy + 12, m_fontBody, selected ? COL_WHITE : COL_MUTED, sideW - 44);
+        drawText(catSubs[i], sideX + 24, cy + 38, m_fontMicro, focused ? COL_GOLD : COL_DIM, sideW - 44);
+        m_hitRects.push_back({{sideX + 12, cy, sideW - 24, 66}, TouchTarget::SysCategory, i});
+        cy += 74;
     }
 
     // Right Content Pane
@@ -1347,6 +1465,72 @@ void MonolithCinemaUI::renderSystemPage() {
         return;
     }
 
+    // Category 6: Atmosphere Background Sysmodules Manager
+    if (m_sysCategory == 6) {
+        drawText("Background Sysmodules", px + 24, py + 16, m_fontTitle, COL_WHITE);
+        drawText("A: Start / Stop Live  •  X: Toggle Auto-Boot (boot2.flag)  •  Y: Refresh", px + 24, py + 44, m_fontMicro, COL_CYAN);
+
+        int rfW = 112;
+        int rfX = px + pw - 24 - rfW;
+        m_gfx.drawRoundedBox(rfX, py + 18, rfW, 30, 15, {56, 189, 248, 28}, {56, 189, 248, 125}, 1);
+        drawText("Y: Refresh", rfX + 22, py + 26, m_fontMicro, COL_CYAN);
+        m_hitRects.push_back({{rfX - 4, py + 14, rfW + 8, 38}, TouchTarget::SysModuleRefresh, 0});
+
+        if (m_sysmodules.empty()) {
+            drawText("No Atmosphere sysmodules detected in /atmosphere/contents/.", px + 24, py + 110, m_fontBody, COL_MUTED);
+            drawText("Install background sysmodules (such as sys-ftpd-light, MissionControl, or sys-clk) to manage them here.",
+                     px + 24, py + 140, m_fontSmall, COL_DIM, pw - 48);
+            return;
+        }
+
+        if (m_sysModuleIdx >= static_cast<int>(m_sysmodules.size())) {
+            m_sysModuleIdx = static_cast<int>(m_sysmodules.size()) - 1;
+        }
+        int visible = 6;
+        int startIdx = std::max(0, std::min(m_sysModuleIdx - 3, static_cast<int>(m_sysmodules.size()) - visible));
+        int ry = py + 86;
+        for (int i = startIdx; i < static_cast<int>(m_sysmodules.size()) && i < startIdx + visible; ++i) {
+            const auto& mod = m_sysmodules[i];
+            bool focused = (m_sysInPane && i == m_sysModuleIdx);
+
+            m_gfx.drawRoundedBox(px + 24, ry, pw - 48, 68, 14,
+                                 focused ? SDL_Color{255, 255, 255, 30} : SDL_Color{255, 255, 255, 10},
+                                 focused ? COL_GOLD : COL_BORDER_SOFT, focused ? 2 : 1,
+                                 focused ? COL_GOLD_GLOW : SDL_Color{0, 0, 0, 0}, focused ? 10 : 0);
+
+            std::string title = mod.name;
+            if (!mod.version.empty()) title += "  v" + mod.version;
+            drawText(title, px + 38, ry + 11, m_fontBody, COL_WHITE, pw - 330);
+
+            std::string sub = "TID " + mod.folderName;
+            if (mod.requiresReboot) sub += "  •  Requires reboot to apply";
+            drawText(sub, px + 38, ry + 39, m_fontMicro, mod.requiresReboot ? COL_GOLD : COL_MUTED, pw - 330);
+
+            // Right-side tappable Boot & Live status pills
+            int liveW = 112, bootW = 104;
+            int liveX = px + pw - 36 - liveW;
+            int bootX = liveX - 10 - bootW;
+
+            SDL_Color bootBg = mod.bootEnabled ? SDL_Color{56, 189, 248, 36} : SDL_Color{255, 255, 255, 12};
+            SDL_Color bootBd = mod.bootEnabled ? SDL_Color{56, 189, 248, 150} : COL_BORDER_SOFT;
+            m_gfx.drawRoundedBox(bootX, ry + 19, bootW, 30, 15, bootBg, bootBd, 1);
+            drawText(mod.bootEnabled ? "BOOT: ON" : "BOOT: OFF", bootX + 18, ry + 26, m_fontMicro,
+                     mod.bootEnabled ? COL_CYAN : COL_DIM);
+            m_hitRects.push_back({{bootX, ry + 14, bootW, 40}, TouchTarget::SysModuleToggleBoot, i});
+
+            SDL_Color liveBg = mod.running ? SDL_Color{16, 185, 129, 44} : SDL_Color{255, 255, 255, 12};
+            SDL_Color liveBd = mod.running ? COL_EMERALD : COL_BORDER_SOFT;
+            m_gfx.drawRoundedBox(liveX, ry + 19, liveW, 30, 15, liveBg, liveBd, 1);
+            drawText(mod.running ? "● RUNNING" : "○ STOPPED", liveX + 16, ry + 26, m_fontMicro,
+                     mod.running ? COL_EMERALD : COL_MUTED);
+            m_hitRects.push_back({{liveX, ry + 14, liveW, 40}, TouchTarget::SysModuleToggleLive, i});
+
+            m_hitRects.push_back({{px + 24, ry, bootX - (px + 30), 68}, TouchTarget::SysModuleRow, i});
+            ry += 76;
+        }
+        return;
+    }
+
     // Categories 2..5: Structured 2-column Monolith Cinema Settings cards
     struct SettingCard {
         std::string title;
@@ -1374,7 +1558,7 @@ void MonolithCinemaUI::renderSystemPage() {
             {"Touch-Screen Sensitivity", m_sys.touchSensitivity == 0 ? "Stylus" : "Standard", "Optimize touch panel for finger or stylus", COL_CYAN, false},
             {"Auto-Mute Speakers", m_sys.speakerAutoMute ? "On" : "Off", "Mute speakers when headphones disconnect", m_sys.speakerAutoMute ? COL_EMERALD : COL_DIM, false},
             {"UI Sound Effects", m_cfg.sfxEnabled ? "On" : "Off", "Cinema navigation chimes (override in /monolith/sfx/)", m_cfg.sfxEnabled ? COL_EMERALD : COL_DIM, false},
-            {"Background Ambience", m_cfg.bgmEnabled ? "On" : "Off", "Soft ambient soundscape (custom bgm.wav supported)", m_cfg.bgmEnabled ? COL_EMERALD : COL_DIM, false}
+            {"Background Music", m_cfg.bgmEnabled ? "On" : "Off", "Console lounge BGM (custom /monolith/sfx/bgm.wav)", m_cfg.bgmEnabled ? COL_EMERALD : COL_DIM, false}
         };
     } else if (m_sysCategory == 3) {
         headerTitle = "Sleep Mode, Battery & Clock";
@@ -1724,6 +1908,62 @@ void MonolithCinemaUI::renderDataConfirmModal() {
     m_hitRects.push_back({{cx, btnY, cancelW, btnH}, TouchTarget::DataConfirmCancel, 1});
 }
 
+void MonolithCinemaUI::renderErrorModal() {
+    if (!m_errorModalOpen) return;
+
+    m_hitRects.clear();
+
+    SDL_SetRenderDrawColor(m_renderer, 4, 6, 12, 220);
+    SDL_Rect full {0, 0, SCREEN_W, SCREEN_H};
+    SDL_RenderFillRect(m_renderer, &full);
+    m_hitRects.push_back({full, TouchTarget::ErrorModalDismiss, 0});
+
+    int modalW = 680;
+    int modalH = 310;
+    int modalX = (SCREEN_W - modalW) / 2;
+    int modalY = (SCREEN_H - modalH) / 2;
+
+    m_gfx.drawRoundedBox(modalX, modalY, modalW, modalH, 24,
+                         {14, 15, 24, 252}, {239, 68, 68, 165}, 2,
+                         {239, 68, 68, 70}, 20);
+    m_hitRects.push_back({{modalX, modalY, modalW, modalH}, TouchTarget::ErrorModalBackdrop, 0});
+
+    // Optional game thumbnail
+    int textX = modalX + 34;
+    if (m_errorModalGameIdx >= 0 && m_errorModalGameIdx < static_cast<int>(m_games.size())) {
+        auto& g = m_games[m_errorModalGameIdx];
+        ensureGameTextures(g);
+        SDL_Texture* thumb = g.boxArtTex ? g.boxArtTex : g.cardTex;
+        if (thumb) {
+            SDL_Rect tdst {modalX + 32, modalY + 28, 68, 68};
+            SDL_RenderCopy(m_renderer, thumb, nullptr, &tdst);
+            textX = modalX + 116;
+        }
+    }
+
+    drawText("Unable to Launch Software", textX, modalY + 26, m_fontTitle, COL_CRIMSON, modalX + modalW - textX - 32, true);
+    drawText(m_errorModalTitle, textX, modalY + 56, m_fontBody, COL_WHITE, modalX + modalW - textX - 32);
+
+    // Highlighted Error Code pill
+    int codeW = std::min(modalW - 68, measureText(m_errorModalCode, m_fontSmall) + 32);
+    m_gfx.drawRoundedBox(modalX + 34, modalY + 110, codeW, 32, 16,
+                         {239, 68, 68, 38}, {239, 68, 68, 160}, 1);
+    drawText(m_errorModalCode, modalX + 50, modalY + 117, m_fontSmall, COL_WHITE, codeW - 24);
+
+    // Multi-line plain-English explanation
+    drawWrappedText(m_errorModalBody, modalX + 34, modalY + 154, m_fontBodyReg, COL_MUTED, modalW - 68, 3, 24, false);
+
+    // Centered OK button
+    int okW = 200, okH = 46;
+    int okX = modalX + (modalW - okW) / 2;
+    int okY = modalY + modalH - 66;
+    m_gfx.drawRoundedBox(okX, okY, okW, okH, 23,
+                         COL_CRIMSON, COL_WHITE, 2, COL_CRIMSON_GLOW, 14);
+    std::string okTxt = "OK  (A / B)";
+    drawText(okTxt, okX + (okW - measureText(okTxt, m_fontBody)) / 2, okY + 12, m_fontBody, COL_WHITE);
+    m_hitRects.push_back({{okX, okY, okW, okH}, TouchTarget::ErrorModalDismiss, 0});
+}
+
 void MonolithCinemaUI::render() {
     m_hitRects.clear();
     SDL_SetRenderDrawColor(m_renderer, COL_BG.r, COL_BG.g, COL_BG.b, 255);
@@ -1742,7 +1982,9 @@ void MonolithCinemaUI::render() {
     }
 
     renderFooterAndToast();
-    if (m_userPickerOpen) {
+    if (m_errorModalOpen) {
+        renderErrorModal();
+    } else if (m_userPickerOpen) {
         renderUserPickerModal();
     } else if (m_closeConfirmOpen) {
         renderCloseConfirmModal();
@@ -1758,6 +2000,16 @@ void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
     u64 kHeld = padGetButtons(&pad);
     u64 kUp   = padGetButtonsUp(&pad);
     m_rHeld   = (kHeld & HidNpadButton_R) != 0;
+
+    // Game launch/exit Error Alert modal intercepts input until dismissed
+    if (m_errorModalOpen) {
+        m_rTabPending = false;
+        if (kDown & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus | HidNpadButton_Minus)) {
+            m_errorModalOpen = false;
+            m_sound.play(SfxId::Back);
+        }
+        return;
+    }
 
     // Modal "Delete / Archive" data confirmation intercepts all controller input while open
     if (m_dataConfirmOpen) {
@@ -2062,8 +2314,8 @@ void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
     } else if (m_page == PageId::System) {
         refreshStorageAndSaves(false);
         if (!m_sysInPane) {
-            if (up)    { m_sysCategory = (m_sysCategory + 5) % 6; m_sysIdx = 0; }
-            if (down)  { m_sysCategory = (m_sysCategory + 1) % 6; m_sysIdx = 0; }
+            if (up)    { m_sysCategory = (m_sysCategory + 6) % 7; m_sysIdx = 0; }
+            if (down)  { m_sysCategory = (m_sysCategory + 1) % 7; m_sysIdx = 0; }
             if (right || btnA) { m_sysInPane = true; }
             return;
         }
@@ -2116,6 +2368,19 @@ void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
                                     "Permanently erase " + sv.typeLabel + " for " + sv.gameName + " (" + sv.ownerLabel + ", " + formatByteSize(sv.sizeBytes) + ")? This cannot be undone.",
                                     "✕  Delete Save Data");
                 }
+            }
+        } else if (m_sysCategory == 6) {
+            if (left) { m_sysInPane = false; return; }
+            if (btnY) {
+                refreshSysmodules();
+                showToast("Sysmodule status refreshed.", COL_CYAN);
+                return;
+            }
+            if (!m_sysmodules.empty()) {
+                if (up)   m_sysModuleIdx = std::max(0, m_sysModuleIdx - 1);
+                if (down) m_sysModuleIdx = std::min(static_cast<int>(m_sysmodules.size()) - 1, m_sysModuleIdx + 1);
+                if (btnA) toggleSysmoduleLive(m_sysModuleIdx);
+                else if (btnX) toggleSysmoduleBoot(m_sysModuleIdx);
             }
         } else {
             int count = (m_sysCategory == 2) ? 10 : (m_sysCategory == 3 ? 6 : (m_sysCategory == 4 ? 8 : 7));
@@ -2414,7 +2679,7 @@ void MonolithCinemaUI::executeTouchTap(const TouchHitRect& hit, bool& running) {
         }
 
         case TouchTarget::SysCategory:
-            m_sysCategory = std::clamp(hit.index, 0, 5);
+            m_sysCategory = std::clamp(hit.index, 0, 6);
             m_sysInPane = false;
             m_sysIdx = 0;
             m_powerConfirmIdx = -1;
@@ -2488,6 +2753,34 @@ void MonolithCinemaUI::executeTouchTap(const TouchHitRect& hit, bool& running) {
             break;
         }
 
+        case TouchTarget::SysModuleRow:
+            if (hit.index >= 0 && hit.index < static_cast<int>(m_sysmodules.size())) {
+                m_sysInPane = true;
+                m_sysModuleIdx = hit.index;
+            }
+            break;
+
+        case TouchTarget::SysModuleToggleLive:
+            if (hit.index >= 0 && hit.index < static_cast<int>(m_sysmodules.size())) {
+                m_sysInPane = true;
+                m_sysModuleIdx = hit.index;
+                toggleSysmoduleLive(hit.index);
+            }
+            break;
+
+        case TouchTarget::SysModuleToggleBoot:
+            if (hit.index >= 0 && hit.index < static_cast<int>(m_sysmodules.size())) {
+                m_sysInPane = true;
+                m_sysModuleIdx = hit.index;
+                toggleSysmoduleBoot(hit.index);
+            }
+            break;
+
+        case TouchTarget::SysModuleRefresh:
+            refreshSysmodules();
+            showToast("Sysmodule status refreshed.", COL_CYAN);
+            break;
+
         case TouchTarget::SystemCard:
             if (hit.index >= 0) {
                 m_sysInPane = true;
@@ -2520,6 +2813,14 @@ void MonolithCinemaUI::executeTouchTap(const TouchHitRect& hit, bool& running) {
             break;
 
         case TouchTarget::DataConfirmBackdrop:
+            break;
+
+        case TouchTarget::ErrorModalDismiss:
+            m_errorModalOpen = false;
+            m_sound.play(SfxId::Back);
+            break;
+
+        case TouchTarget::ErrorModalBackdrop:
             break;
 
         case TouchTarget::UserPickerCard:
@@ -2570,7 +2871,7 @@ void MonolithCinemaUI::handleTouch(bool& running) {
 
             // Determine scrollable shelf region for 1:1 finger dragging
             m_touchDragMode = 0;
-            if (!m_userPickerOpen && !m_closeConfirmOpen && !m_dataConfirmOpen) {
+            if (!m_errorModalOpen && !m_userPickerOpen && !m_closeConfirmOpen && !m_dataConfirmOpen) {
                 if (m_page == PageId::Home) {
                     if (ty >= 330 && ty <= 488) m_touchDragMode = 1;      // Home Games shelf
                     else if (ty >= 520 && ty <= 645) m_touchDragMode = 2; // Home Homebrew shelf
@@ -2580,8 +2881,9 @@ void MonolithCinemaUI::handleTouch(bool& running) {
                     m_touchDragMode = 4;                                  // Homebrew Library shelf
                 } else if (m_page == PageId::Install && tx >= 516 && ty >= 195) {
                     m_touchDragMode = 5;                                  // Install vertical list
-                } else if (m_page == PageId::System && tx >= 310 && ty >= 200 && (m_sysCategory == 0 || m_sysCategory == 1)) {
-                    m_touchDragMode = 6;                                  // Software / Save vertical list
+                } else if (m_page == PageId::System && tx >= 310 && ty >= 170 &&
+                           (m_sysCategory == 0 || m_sysCategory == 1 || m_sysCategory == 6)) {
+                    m_touchDragMode = 6;                                  // Software / Save / Sysmodules vertical list
                 }
             }
         } else {
@@ -2629,8 +2931,10 @@ void MonolithCinemaUI::handleTouch(bool& running) {
                     m_touchLanAccumY += static_cast<float>(dy);
                     int listMax = (m_sysCategory == 0)
                         ? static_cast<int>(m_softwareStorage.size())
-                        : static_cast<int>(getFilteredSaveEntries().size());
-                    int& idxRef = (m_sysCategory == 0) ? m_sysSoftwareIdx : m_sysSaveIdx;
+                        : (m_sysCategory == 1 ? static_cast<int>(getFilteredSaveEntries().size())
+                                              : static_cast<int>(m_sysmodules.size()));
+                    int& idxRef = (m_sysCategory == 0) ? m_sysSoftwareIdx
+                                                       : (m_sysCategory == 1 ? m_sysSaveIdx : m_sysModuleIdx);
                     if (listMax > 0) {
                         while (m_touchLanAccumY <= -56.0f) {
                             idxRef = std::min(listMax - 1, idxRef + 1);
@@ -2750,7 +3054,7 @@ void MonolithCinemaUI::updateAnimations(double dt) {
     }
 
     // Smooth 30-second Hero showcase auto-cycle ONLY (never moves the game shelf selector!)
-    if (!m_userPickerOpen && !m_closeConfirmOpen && !m_dataConfirmOpen && m_runningTitleId == 0 &&
+    if (!m_errorModalOpen && !m_userPickerOpen && !m_closeConfirmOpen && !m_dataConfirmOpen && m_runningTitleId == 0 &&
         (m_page == PageId::Home || m_page == PageId::Games) && !m_heroShowsHomebrew && m_games.size() > 1) {
         m_autoCycleSec += dt;
         if (m_autoCycleSec >= HERO_AUTO_CYCLE_SEC) {

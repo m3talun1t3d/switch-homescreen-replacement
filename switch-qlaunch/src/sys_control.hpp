@@ -45,6 +45,12 @@ std::vector<SaveDataEntry> scanSaveDataEntries(const std::vector<GameEntry>& gam
                                                const std::vector<UserProfileEntry>& users);
 Result deleteSaveDataEntry(const SaveDataEntry& entry);
 
+// Atmosphere Sysmodules Management (live start/stop via pm:shell + boot2.flag toggle)
+std::vector<SysmoduleEntry> scanSysmodules();
+Result startSysmodule(u64 programId);
+Result stopSysmodule(u64 programId);
+bool setSysmoduleBootFlag(const std::string& folderName, bool enable);
+
 // Native Nintendo Switch Library Applets
 Result openWifiSetupApplet();
 Result openControllersApplet();

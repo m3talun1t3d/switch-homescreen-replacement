@@ -43,6 +43,10 @@ enum class TouchTarget {
     SysSaveFilter,
     SysSaveRow,
     SysSaveDelete,
+    SysModuleRow,
+    SysModuleToggleLive,
+    SysModuleToggleBoot,
+    SysModuleRefresh,
     UserPickerCard,
     UserPickerCancel,
     UserPickerBackdrop,
@@ -51,7 +55,9 @@ enum class TouchTarget {
     CloseConfirmBackdrop,
     DataConfirmAction,
     DataConfirmCancel,
-    DataConfirmBackdrop
+    DataConfirmBackdrop,
+    ErrorModalDismiss,
+    ErrorModalBackdrop
 };
 
 struct TouchHitRect {
@@ -78,6 +84,11 @@ public:
         m_runningTitleId = titleId;
         m_runningUserUid = userUid;
     }
+    void setLastFailedApplication(u64 titleId, u32 exitReason, u32 termRc) {
+        m_lastFailedTitleId = titleId;
+        m_lastFailedExitReason = exitReason;
+        m_lastFailedTermRc = termRc;
+    }
 
 private:
     void loadAssetsAndData();
@@ -92,6 +103,9 @@ private:
     void executeTouchTap(const TouchHitRect& hit, bool& running);
     void triggerSystemCard(int idx, bool& running);
     void refreshStorageAndSaves(bool force = false);
+    void refreshSysmodules();
+    void toggleSysmoduleLive(int idx);
+    void toggleSysmoduleBoot(int idx);
     std::vector<SaveDataEntry> getFilteredSaveEntries() const;
     void openDataConfirm(int actionKind, u64 titleId, int saveIdx, const std::string& title, const std::string& body, const std::string& btnLabel);
     void executeDataConfirmAction();
@@ -114,8 +128,9 @@ private:
     void renderUserPickerModal();
     void renderCloseConfirmModal();
     void renderDataConfirmModal();
+    void renderErrorModal();
 
-    void showToast(const std::string& msg, SDL_Color accent = {245, 158, 11, 255});
+    void showToast(const std::string& msg, SDL_Color accent = {245, 158, 11, 255}, double durationSec = 3.2);
     void editPcServerAddress();
     void dispatchMenuCommand(MenuActionKind kind, u64 titleId, bool& running, u32 flags = 0, const std::string& nroPath = "", AccountUid userUid = {});
     void dispatchHomebrewLaunch(const std::string& nroPath, bool holdR, bool& running);
@@ -163,16 +178,18 @@ private:
     int m_lanFilterIdx = 0;   // Install tab: 0=All, 1=Not Installed, 2=Updates, 3=Installed
     int m_lanIdx = 0;
 
-    // 6-Category Switch System Settings + Software & Save Data Management state
-    int m_sysCategory = 0;    // 0=Software&Data, 1=SaveData, 2=Display&Audio, 3=Sleep&Battery, 4=Network&Applets, 5=Console&Power
+    // 7-Category Switch System Settings + Software, Save Data & Sysmodules Management state
+    int m_sysCategory = 0;    // 0=Software&Data, 1=SaveData, 2=Display&Audio, 3=Sleep&Battery, 4=Network&Applets, 5=Console&Power, 6=Sysmodules
     bool m_sysInPane = false; // false=left category sidebar focused, true=right pane focused
     int m_sysIdx = 0;         // Selected item in Display/Sleep/Network/Console panes
     int m_sysSoftwareIdx = 0;
     int m_sysSaveFilter = 0;  // 0=All, 1=User Saves, 2=Device/Cache/BCAT
     int m_sysSaveIdx = 0;
+    int m_sysModuleIdx = 0;
     bool m_storageLoaded = false;
     std::vector<SoftwareStorageEntry> m_softwareStorage;
     std::vector<SaveDataEntry> m_saveEntries;
+    std::vector<SysmoduleEntry> m_sysmodules;
 
     // Confirmation modal for Delete Software / Archive Software / Delete Save Data
     bool m_dataConfirmOpen = false;
@@ -193,9 +210,17 @@ private:
     int m_userPickerIdx = 0;
     int m_lastUserIdx = 0;
 
-    // Currently running/suspended software state + "Close Software?" modal
+    // Currently running/suspended software state + last failed exit diagnostic modal + "Close Software?" modal
     u64 m_runningTitleId = 0;
     AccountUid m_runningUserUid {};
+    u64 m_lastFailedTitleId = 0;
+    u32 m_lastFailedExitReason = 0;
+    u32 m_lastFailedTermRc = 0;
+    bool m_errorModalOpen = false;
+    int m_errorModalGameIdx = -1;
+    std::string m_errorModalTitle;
+    std::string m_errorModalCode;
+    std::string m_errorModalBody;
     bool m_closeConfirmOpen = false;
     int m_closeConfirmBtn = 0; // 0=Close Software, 1=Cancel
 

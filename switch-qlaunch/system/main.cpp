@@ -88,6 +88,11 @@ bool g_AppForeground = false;
 u64  g_AppTitleId = 0;
 AccountUid g_AppUserUid {};
 
+// Captures the last failed game launch/exit so MonolithMenu can show the decoded Switch error code
+u64 g_LastFailedTitleId = 0;
+u32 g_LastFailedExitReason = 0;
+u32 g_LastFailedTermRc = 0;
+
 // Suppress immediate menu relaunch while entering sleep mode (cleared on wakeup or timeout)
 int g_SleepGraceTicks = 0;
 
@@ -138,6 +143,11 @@ bool isAppActive() {
         nsGetApplicationTerminateResult(g_AppTitleId, &termRc);
         logSys("app %016llX finished exitReason=%d termRc=0x%08X",
                static_cast<unsigned long long>(g_AppTitleId), static_cast<int>(reason), termRc);
+        if (R_FAILED(termRc) || reason != AppletApplicationExitReason_Normal) {
+            g_LastFailedTitleId = g_AppTitleId;
+            g_LastFailedExitReason = static_cast<u32>(reason);
+            g_LastFailedTermRc = static_cast<u32>(termRc);
+        }
         appletApplicationClose(&g_App);
         g_AppValid = false;
         g_AppForeground = false;
@@ -200,6 +210,17 @@ Result launchLibraryApplet(AppletId id, bool isMenu) {
         monolith::MenuLaunchState state {};
         state.activeTitleId = appRunning ? g_AppTitleId : 0;
         state.activeUserUid = appRunning ? g_AppUserUid : AccountUid{};
+        state.lastFailedTitleId = g_LastFailedTitleId;
+        state.lastFailedExitReason = g_LastFailedExitReason;
+        state.lastFailedTermRc = g_LastFailedTermRc;
+        if (state.lastFailedTitleId != 0) {
+            logSys("passing failed app %016llX reason=%u termRc=0x%08X to menu",
+                   static_cast<unsigned long long>(state.lastFailedTitleId),
+                   state.lastFailedExitReason, state.lastFailedTermRc);
+        }
+        g_LastFailedTitleId = 0;
+        g_LastFailedExitReason = 0;
+        g_LastFailedTermRc = 0;
         AppletStorage st {};
         if (R_SUCCEEDED(appletCreateStorage(&st, sizeof(state)))) {
             appletStorageWrite(&st, 0, &state, sizeof(state));
@@ -370,6 +391,9 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
     if (R_FAILED(rc)) {
         logSys("createApplication(%016llX) failed rc=0x%08X",
                static_cast<unsigned long long>(titleId), rc);
+        g_LastFailedTitleId = titleId;
+        g_LastFailedExitReason = 0;
+        g_LastFailedTermRc = static_cast<u32>(rc);
         return rc;
     }
 
@@ -408,6 +432,9 @@ Result launchGame(u64 titleId, AccountUid selectedUid, bool forceNewLaunch, bool
         g_AppUserUid = uid;
         appletApplicationRequestForApplicationToGetForeground(&g_App);
     } else {
+        g_LastFailedTitleId = titleId;
+        g_LastFailedExitReason = 0;
+        g_LastFailedTermRc = static_cast<u32>(rc);
         appletApplicationClose(&g_App);
     }
     return rc;
