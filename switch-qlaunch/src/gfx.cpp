@@ -4,7 +4,10 @@
 #include <SDL2/SDL_image.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <sys/stat.h>
 #include <vector>
+#include <zstd.h>
 
 namespace monolith {
 
@@ -64,47 +67,63 @@ void GfxEngine::shutdown() {
         if (kv.second) SDL_DestroyTexture(kv.second);
     }
     m_boxCache.clear();
+    for (auto& kv : m_nineSliceCache) {
+        if (kv.second) SDL_DestroyTexture(kv.second);
+    }
+    m_nineSliceCache.clear();
     if (m_scrimTex) { SDL_DestroyTexture(m_scrimTex); m_scrimTex = nullptr; }
     if (m_logoTex)  { SDL_DestroyTexture(m_logoTex);  m_logoTex = nullptr; }
 }
 
 void GfxEngine::buildHeroScrim() {
-    // Render 320x180 smooth gradient texture (hardware-bilinearly upscaled to 1280x720 with zero banding!)
+    // Render 320x180 smooth gradient texture (cached on SD so cold boot skips CPU generation!)
     const int W = 320, H = 180;
+    const size_t rawBytes = static_cast<size_t>(W * H) * sizeof(uint32_t);
     SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ABGR8888);
     if (!s) return;
     auto* px = static_cast<uint32_t*>(s->pixels);
 
-    for (int y = 0; y < H; ++y) {
-        float vy = static_cast<float>(y) / static_cast<float>(H - 1);
+    static const char* SCRIM_CACHE = "sdmc:/monolith/cache/scrim_v1.raw";
+    bool loaded = false;
+    if (FILE* f = std::fopen(SCRIM_CACHE, "rb")) {
+        if (std::fread(px, 1, rawBytes, f) == rawBytes) loaded = true;
+        std::fclose(f);
+    }
 
-        // 1. Top header fade (matches CSS: 0.88 at 0%, 0.24 at 16%, 0 at 32%)
-        float aTop = 0.0f;
-        if (vy < 0.16f) aTop = 0.88f + (0.24f - 0.88f) * (vy / 0.16f);
-        else if (vy < 0.32f) aTop = 0.24f * (1.0f - (vy - 0.16f) / 0.16f);
+    if (!loaded) {
+        for (int y = 0; y < H; ++y) {
+            float vy = static_cast<float>(y) / static_cast<float>(H - 1);
 
-        // 3. Continuous vertical dissolve into solid #05070c (matches CSS stops exactly!)
-        float aBot = 0.0f;
-        if (vy < 0.24f)      aBot = 0.06f * (vy / 0.24f);
-        else if (vy < 0.40f) aBot = 0.06f + (0.26f - 0.06f) * ((vy - 0.24f) / 0.16f);
-        else if (vy < 0.54f) aBot = 0.26f + (0.60f - 0.26f) * ((vy - 0.40f) / 0.14f);
-        else if (vy < 0.68f) aBot = 0.60f + (0.88f - 0.60f) * ((vy - 0.54f) / 0.14f);
-        else if (vy < 0.81f) aBot = 0.88f + (1.00f - 0.88f) * ((vy - 0.68f) / 0.13f);
-        else                 aBot = 1.00f;
+            float aTop = 0.0f;
+            if (vy < 0.16f) aTop = 0.88f + (0.24f - 0.88f) * (vy / 0.16f);
+            else if (vy < 0.32f) aTop = 0.24f * (1.0f - (vy - 0.16f) / 0.16f);
 
-        for (int x = 0; x < W; ++x) {
-            float vx = static_cast<float>(x) / static_cast<float>(W - 1);
+            float aBot = 0.0f;
+            if (vy < 0.24f)      aBot = 0.06f * (vy / 0.24f);
+            else if (vy < 0.40f) aBot = 0.06f + (0.26f - 0.06f) * ((vy - 0.24f) / 0.16f);
+            else if (vy < 0.54f) aBot = 0.26f + (0.60f - 0.26f) * ((vy - 0.40f) / 0.14f);
+            else if (vy < 0.68f) aBot = 0.60f + (0.88f - 0.60f) * ((vy - 0.54f) / 0.14f);
+            else if (vy < 0.81f) aBot = 0.88f + (1.00f - 0.88f) * ((vy - 0.68f) / 0.13f);
+            else                 aBot = 1.00f;
 
-            // 2. Left typography shield (matches CSS: 0.96 at 0%, 0.80 at 42%, 0.20 at 75%, 0 at 100%)
-            float aLeft = 0.0f;
-            if (vx < 0.42f)      aLeft = 0.96f + (0.80f - 0.96f) * (vx / 0.42f);
-            else if (vx < 0.75f) aLeft = 0.80f + (0.20f - 0.80f) * ((vx - 0.42f) / 0.33f);
-            else                 aLeft = 0.20f * (1.0f - (vx - 0.75f) / 0.25f);
+            for (int x = 0; x < W; ++x) {
+                float vx = static_cast<float>(x) / static_cast<float>(W - 1);
 
-            // Porter-Duff source-over composition of the 3 dark #05070c scrim layers
-            float alpha = 1.0f - (1.0f - aTop) * (1.0f - aLeft) * (1.0f - aBot);
-            Uint8 aByte = static_cast<Uint8>(clamp01(alpha) * 255.0f + 0.5f);
-            px[y * W + x] = packRGBA(5, 7, 12, aByte);
+                float aLeft = 0.0f;
+                if (vx < 0.42f)      aLeft = 0.96f + (0.80f - 0.96f) * (vx / 0.42f);
+                else if (vx < 0.75f) aLeft = 0.80f + (0.20f - 0.80f) * ((vx - 0.42f) / 0.33f);
+                else                 aLeft = 0.20f * (1.0f - (vx - 0.75f) / 0.25f);
+
+                float alpha = 1.0f - (1.0f - aTop) * (1.0f - aLeft) * (1.0f - aBot);
+                Uint8 aByte = static_cast<Uint8>(clamp01(alpha) * 255.0f + 0.5f);
+                px[y * W + x] = packRGBA(5, 7, 12, aByte);
+            }
+        }
+        mkdir("sdmc:/monolith", 0777);
+        mkdir("sdmc:/monolith/cache", 0777);
+        if (FILE* f = std::fopen(SCRIM_CACHE, "wb")) {
+            std::fwrite(px, 1, rawBytes, f);
+            std::fclose(f);
         }
     }
 
@@ -114,15 +133,20 @@ void GfxEngine::buildHeroScrim() {
 }
 
 void GfxEngine::buildBrandLogo() {
-    SDL_RWops* rw = SDL_RWFromConstMem(BRAND_LOGO_PNG, static_cast<int>(BRAND_LOGO_PNG_SIZE));
-    if (!rw) return;
-    SDL_Surface* raw = IMG_Load_RW(rw, 1);
-    if (!raw) return;
-
-    // Fit cleanly into a 96x96 RGBA surface with warm amber-gold aura behind it
     const int S = 96;
+    const size_t rawBytes = static_cast<size_t>(S * S) * sizeof(uint32_t);
+    static const char* LOGO_CACHE = "sdmc:/monolith/cache/logo_v1.raw";
+
     SDL_Surface* dst = SDL_CreateRGBSurfaceWithFormat(0, S, S, 32, SDL_PIXELFORMAT_ABGR8888);
-    if (dst) {
+    if (!dst) return;
+
+    bool loaded = false;
+    if (FILE* f = std::fopen(LOGO_CACHE, "rb")) {
+        if (std::fread(dst->pixels, 1, rawBytes, f) == rawBytes) loaded = true;
+        std::fclose(f);
+    }
+
+    if (!loaded) {
         auto* dpx = static_cast<uint32_t*>(dst->pixels);
         float half = S * 0.5f;
         for (int y = 0; y < S; ++y) {
@@ -134,57 +158,56 @@ void GfxEngine::buildBrandLogo() {
                 dpx[y * S + x] = packRGBA(245, 158, 11, static_cast<Uint8>(clamp01(g) * 255.0f));
             }
         }
-        // Preserve aspect ratio of logo_trans.png (crop transparent horizontal padding cleanly)
-        SDL_Surface* conv = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ABGR8888, 0);
-        if (conv) {
-            // Find tight non-transparent bounding box of the metallic emblem
-            int minX = conv->w, minY = conv->h, maxX = 0, maxY = 0;
-            auto* spx = static_cast<uint32_t*>(conv->pixels);
-            for (int y = 0; y < conv->h; ++y) {
-                for (int x = 0; x < conv->w; ++x) {
-                    if ((spx[y * conv->w + x] >> 24) > 20) {
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
-                        if (y < minY) minY = y;
-                        if (y > maxY) maxY = y;
+        SDL_RWops* rw = SDL_RWFromConstMem(BRAND_LOGO_PNG, static_cast<int>(BRAND_LOGO_PNG_SIZE));
+        SDL_Surface* raw = rw ? IMG_Load_RW(rw, 1) : nullptr;
+        if (raw) {
+            SDL_Surface* conv = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ABGR8888, 0);
+            if (conv) {
+                int minX = conv->w, minY = conv->h, maxX = 0, maxY = 0;
+                auto* spx = static_cast<uint32_t*>(conv->pixels);
+                for (int y = 0; y < conv->h; ++y) {
+                    for (int x = 0; x < conv->w; ++x) {
+                        if ((spx[y * conv->w + x] >> 24) > 20) {
+                            if (x < minX) minX = x;
+                            if (x > maxX) maxX = x;
+                            if (y < minY) minY = y;
+                            if (y > maxY) maxY = y;
+                        }
                     }
                 }
+                SDL_Rect srcR {0, 0, conv->w, conv->h};
+                if (maxX > minX && maxY > minY) {
+                    srcR = {minX, minY, maxX - minX + 1, maxY - minY + 1};
+                }
+                int pad = 10;
+                int avail = S - pad * 2;
+                float scale = std::min(static_cast<float>(avail) / srcR.w, static_cast<float>(avail) / srcR.h);
+                int dw = static_cast<int>(srcR.w * scale);
+                int dh = static_cast<int>(srcR.h * scale);
+                SDL_Rect dstR {(S - dw) / 2, (S - dh) / 2, dw, dh};
+                SDL_SetSurfaceBlendMode(conv, SDL_BLENDMODE_BLEND);
+                SDL_BlitScaled(conv, &srcR, dst, &dstR);
+                SDL_FreeSurface(conv);
             }
-            SDL_Rect srcR {0, 0, conv->w, conv->h};
-            if (maxX > minX && maxY > minY) {
-                srcR = {minX, minY, maxX - minX + 1, maxY - minY + 1};
-            }
-            int pad = 10;
-            int avail = S - pad * 2;
-            float scale = std::min(static_cast<float>(avail) / srcR.w, static_cast<float>(avail) / srcR.h);
-            int dw = static_cast<int>(srcR.w * scale);
-            int dh = static_cast<int>(srcR.h * scale);
-            SDL_Rect dstR {(S - dw) / 2, (S - dh) / 2, dw, dh};
-            SDL_SetSurfaceBlendMode(conv, SDL_BLENDMODE_BLEND);
-            SDL_BlitScaled(conv, &srcR, dst, &dstR);
-            SDL_FreeSurface(conv);
+            SDL_FreeSurface(raw);
         }
-        m_logoTex = SDL_CreateTextureFromSurface(m_renderer, dst);
-        if (m_logoTex) SDL_SetTextureBlendMode(m_logoTex, SDL_BLENDMODE_BLEND);
-        SDL_FreeSurface(dst);
+        mkdir("sdmc:/monolith", 0777);
+        mkdir("sdmc:/monolith/cache", 0777);
+        if (FILE* f = std::fopen(LOGO_CACHE, "wb")) {
+            std::fwrite(dst->pixels, 1, rawBytes, f);
+            std::fclose(f);
+        }
     }
-    SDL_FreeSurface(raw);
+
+    m_logoTex = SDL_CreateTextureFromSurface(m_renderer, dst);
+    if (m_logoTex) SDL_SetTextureBlendMode(m_logoTex, SDL_BLENDMODE_BLEND);
+    SDL_FreeSurface(dst);
 }
 
-SDL_Texture* GfxEngine::getOrCreateBox(int w, int h, int radius,
-                                       SDL_Color fill, SDL_Color border, int borderW,
-                                       SDL_Color glow, int glowRadius, bool hollow) {
+SDL_Texture* GfxEngine::renderSdfBoxTexture(int w, int h, int radius,
+                                            SDL_Color fill, SDL_Color border, int borderW,
+                                            SDL_Color glow, int glowRadius, bool hollow) {
     if (w <= 0 || h <= 0) return nullptr;
-    uint64_t key = hashBoxKey(w, h, radius, fill, border, borderW, glow, glowRadius, hollow);
-    auto it = m_boxCache.find(key);
-    if (it != m_boxCache.end()) return it->second;
-
-    if (m_boxCache.size() > 72) {
-        for (auto& kv : m_boxCache) {
-            if (kv.second) SDL_DestroyTexture(kv.second);
-        }
-        m_boxCache.clear();
-    }
 
     int pad = std::max(0, glowRadius) + borderW + 2;
     int tw = w + pad * 2;
@@ -267,16 +290,107 @@ SDL_Texture* GfxEngine::getOrCreateBox(int w, int h, int radius,
     SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, surf);
     if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_FreeSurface(surf);
+    return tex;
+}
 
-    // Keep SDF box cache bounded so animated widths never grow VRAM unbounded
-    if (m_boxCache.size() >= 256) {
+SDL_Texture* GfxEngine::getOrCreateBox(int w, int h, int radius,
+                                       SDL_Color fill, SDL_Color border, int borderW,
+                                       SDL_Color glow, int glowRadius, bool hollow) {
+    if (w <= 0 || h <= 0) return nullptr;
+    uint64_t key = hashBoxKey(w, h, radius, fill, border, borderW, glow, glowRadius, hollow);
+    auto it = m_boxCache.find(key);
+    if (it != m_boxCache.end()) return it->second;
+
+    if (m_boxCache.size() >= 512) {
         for (auto& kv : m_boxCache) {
             if (kv.second) SDL_DestroyTexture(kv.second);
         }
         m_boxCache.clear();
     }
+
+    SDL_Texture* tex = renderSdfBoxTexture(w, h, radius, fill, border, borderW, glow, glowRadius, hollow);
     m_boxCache[key] = tex;
     return tex;
+}
+
+void GfxEngine::drawBoxSmart(int x, int y, int w, int h, int radius,
+                             SDL_Color fill, SDL_Color border, int borderW,
+                             SDL_Color glow, int glowRadius, bool hollow) {
+    if (w <= 0 || h <= 0) return;
+
+    int r = std::max(0, std::min(radius, std::min(w, h) / 2));
+    int pad = std::max(0, glowRadius) + borderW + 2;
+
+    // 9-slice GPU fast path: one tiny corner-patch texture reused across ALL widths & heights!
+    if (w >= r * 2 + 4 && h >= r * 2 + 4) {
+        uint64_t key = hashBoxKey(r, r, r, fill, border, borderW, glow, glowRadius, hollow);
+        SDL_Texture* tex = nullptr;
+        auto it = m_nineSliceCache.find(key);
+        if (it != m_nineSliceCache.end()) {
+            tex = it->second;
+        } else {
+            if (m_nineSliceCache.size() >= 256) {
+                for (auto& kv : m_nineSliceCache) {
+                    if (kv.second) SDL_DestroyTexture(kv.second);
+                }
+                m_nineSliceCache.clear();
+            }
+            int patchInner = r * 2 + 6;
+            tex = renderSdfBoxTexture(patchInner, patchInner, r, fill, border, borderW, glow, glowRadius, hollow);
+            m_nineSliceCache[key] = tex;
+        }
+        if (!tex) return;
+
+        int slice = pad + r + 2;
+        int dx0 = x - pad;
+        int dy0 = y - pad;
+        int midW = (w + pad * 2) - slice * 2;
+        int midH = (h + pad * 2) - slice * 2;
+        int dx1 = dx0 + slice;
+        int dx2 = dx1 + midW;
+        int dy1 = dy0 + slice;
+        int dy2 = dy1 + midH;
+
+        int sx0 = 0, sx1 = slice, sx2 = slice + 2;
+        int sy0 = 0, sy1 = slice, sy2 = slice + 2;
+
+        // 4 corners
+        SDL_Rect sTL {sx0, sy0, slice, slice}, dTL {dx0, dy0, slice, slice};
+        SDL_Rect sTR {sx2, sy0, slice, slice}, dTR {dx2, dy0, slice, slice};
+        SDL_Rect sBL {sx0, sy2, slice, slice}, dBL {dx0, dy2, slice, slice};
+        SDL_Rect sBR {sx2, sy2, slice, slice}, dBR {dx2, dy2, slice, slice};
+        SDL_RenderCopy(m_renderer, tex, &sTL, &dTL);
+        SDL_RenderCopy(m_renderer, tex, &sTR, &dTR);
+        SDL_RenderCopy(m_renderer, tex, &sBL, &dBL);
+        SDL_RenderCopy(m_renderer, tex, &sBR, &dBR);
+
+        // Top & bottom stretched edges
+        if (midW > 0) {
+            SDL_Rect sT {sx1, sy0, 2, slice}, dT {dx1, dy0, midW, slice};
+            SDL_Rect sB {sx1, sy2, 2, slice}, dB {dx1, dy2, midW, slice};
+            SDL_RenderCopy(m_renderer, tex, &sT, &dT);
+            SDL_RenderCopy(m_renderer, tex, &sB, &dB);
+        }
+        // Left & right stretched edges
+        if (midH > 0) {
+            SDL_Rect sL {sx0, sy1, slice, 2}, dL {dx0, dy1, slice, midH};
+            SDL_Rect sR {sx2, sy1, slice, 2}, dR {dx2, dy1, slice, midH};
+            SDL_RenderCopy(m_renderer, tex, &sL, &dL);
+            SDL_RenderCopy(m_renderer, tex, &sR, &dR);
+        }
+        // Center fill (skip when hollow with transparent center)
+        if (!hollow && fill.a > 0 && midW > 0 && midH > 0) {
+            SDL_Rect sC {sx1, sy1, 2, 2}, dC {dx1, dy1, midW, midH};
+            SDL_RenderCopy(m_renderer, tex, &sC, &dC);
+        }
+        return;
+    }
+
+    // Exact fallback for tiny circles / dots / narrow pills
+    SDL_Texture* tex = getOrCreateBox(w, h, r, fill, border, borderW, glow, glowRadius, hollow);
+    if (!tex) return;
+    SDL_Rect dst {x - pad, y - pad, w + pad * 2, h + pad * 2};
+    SDL_RenderCopy(m_renderer, tex, nullptr, &dst);
 }
 
 void GfxEngine::drawRoundedBox(int x, int y, int w, int h, int radius,
@@ -290,21 +404,13 @@ void GfxEngine::drawRoundedBox(int x, int y, int w, int h, int radius,
         SDL_RenderFillRect(m_renderer, &r);
         return;
     }
-    SDL_Texture* tex = getOrCreateBox(w, h, radius, fill, border, borderW, glow, glowRadius, false);
-    if (!tex) return;
-    int pad = std::max(0, glowRadius) + borderW + 2;
-    SDL_Rect dst {x - pad, y - pad, w + pad * 2, h + pad * 2};
-    SDL_RenderCopy(m_renderer, tex, nullptr, &dst);
+    drawBoxSmart(x, y, w, h, radius, fill, border, borderW, glow, glowRadius, false);
 }
 
 void GfxEngine::drawFocusHalo(int x, int y, int w, int h, int radius,
                               SDL_Color ringColor, int ringW,
                               SDL_Color glowColor, int glowRadius) {
-    SDL_Texture* tex = getOrCreateBox(w, h, radius, {0,0,0,0}, ringColor, ringW, glowColor, glowRadius, true);
-    if (!tex) return;
-    int pad = std::max(0, glowRadius) + ringW + 2;
-    SDL_Rect dst {x - pad, y - pad, w + pad * 2, h + pad * 2};
-    SDL_RenderCopy(m_renderer, tex, nullptr, &dst);
+    drawBoxSmart(x, y, w, h, radius, {0,0,0,0}, ringColor, ringW, glowColor, glowRadius, true);
 }
 
 void GfxEngine::drawGlowDot(int cx, int cy, int radius, SDL_Color color) {
@@ -383,23 +489,17 @@ static void boxBlurRGBA(uint32_t* px, int w, int h, int rad) {
     }
 }
 
-SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* customArtSurf, SDL_Color accent) {
+SDL_Surface* GfxEngine::buildHeroBackdropSurface(SDL_Surface* iconSurf, SDL_Surface* customArtSurf, SDL_Color accent) {
     if (customArtSurf) {
-        // Aspect-fill widescreen HD banner cleanly into 1280x720 so it never stretches or wastes VRAM
-        const int W = 1280, H = 720;
+        // Aspect-fill widescreen HD banner cleanly into 800x450 (GPU bilinearly scales to 1280x720 at 0% CPU & 2.5x less RAM!)
+        const int W = 800, H = 450;
         SDL_Surface* conv = SDL_ConvertSurfaceFormat(customArtSurf, SDL_PIXELFORMAT_ABGR8888, 0);
-        if (!conv) return SDL_CreateTextureFromSurface(m_renderer, customArtSurf);
-        if (conv->w == W && conv->h == H) {
-            SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, conv);
-            SDL_FreeSurface(conv);
-            return tex;
+        if (!conv) return nullptr;
+        if (conv->w <= W && conv->h <= H && std::abs(static_cast<float>(conv->w) / conv->h - 16.0f / 9.0f) < 0.05f) {
+            return conv;
         }
         SDL_Surface* dst = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ABGR8888);
-        if (!dst) {
-            SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, conv);
-            SDL_FreeSurface(conv);
-            return tex;
-        }
+        if (!dst) return conv;
         float srcAspect = static_cast<float>(conv->w) / static_cast<float>(conv->h);
         float dstAspect = static_cast<float>(W) / static_cast<float>(H);
         SDL_Rect crop {0, 0, conv->w, conv->h};
@@ -411,10 +511,8 @@ SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* c
             crop.x = std::max(0, (conv->w - crop.w) / 2);
         }
         SDL_BlitScaled(conv, &crop, dst, nullptr);
-        SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, dst);
-        SDL_FreeSurface(dst);
         SDL_FreeSurface(conv);
-        return tex;
+        return dst;
     }
 
     // Build lush 640x360 blurred ambient full-bleed backdrop + crisp right-feathered key art showcase
@@ -426,12 +524,10 @@ SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* c
     if (iconSurf) {
         SDL_Surface* conv = SDL_ConvertSurfaceFormat(iconSurf, SDL_PIXELFORMAT_ABGR8888, 0);
         if (conv) {
-            // 1. Scale icon to cover entire 16:9 canvas and heavily blur it into a cinematic ambient color wash
             SDL_Rect srcCover {0, conv->h / 6, conv->w, conv->h * 2 / 3};
             SDL_BlitScaled(conv, &srcCover, canvas, nullptr);
             boxBlurRGBA(px, W, H, 12);
 
-            // Boost vibrancy subtly so dark backdrops stay rich and cinema-grade
             for (int i = 0; i < W * H; ++i) {
                 uint32_t c = px[i];
                 int r = std::min(255, static_cast<int>((c & 0xFF) * 1.12f));
@@ -440,7 +536,6 @@ SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* c
                 px[i] = packRGBA(r, g, b, 255);
             }
 
-            // 2. Softly feather the crisp high-res game key art into the upper-right hero showcase zone
             const int artSize = 270;
             SDL_Surface* sharp = SDL_CreateRGBSurfaceWithFormat(0, artSize, artSize, 32, SDL_PIXELFORMAT_ABGR8888);
             if (sharp) {
@@ -455,7 +550,6 @@ SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* c
                     for (int x = 0; x < artSize; ++x) {
                         int dx = ox + x;
                         if (dx < 0 || dx >= W) continue;
-                        // Smooth radial + edge feather so artwork melts into the ambient backdrop seamlessly
                         float nx = (x - half) / half;
                         float ny = (y - half) / half;
                         float dist = std::sqrt(nx * nx + ny * ny);
@@ -475,7 +569,6 @@ SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* c
             SDL_FreeSurface(conv);
         }
     } else {
-        // Rich atmospheric radial gradient fallback using title accent
         for (int y = 0; y < H; ++y) {
             for (int x = 0; x < W; ++x) {
                 float dx = (x - W * 0.72f) / (W * 0.55f);
@@ -488,13 +581,18 @@ SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* c
             }
         }
     }
+    return canvas;
+}
 
-    SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, canvas);
-    SDL_FreeSurface(canvas);
+SDL_Texture* GfxEngine::createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* customArtSurf, SDL_Color accent) {
+    SDL_Surface* surf = buildHeroBackdropSurface(iconSurf, customArtSurf, accent);
+    if (!surf) return nullptr;
+    SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, surf);
+    SDL_FreeSurface(surf);
     return tex;
 }
 
-SDL_Texture* GfxEngine::createRoundedGameCard(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius) {
+SDL_Surface* GfxEngine::buildRoundedGameCardSurface(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius) {
     SDL_Surface* card = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ABGR8888);
     if (!card) return nullptr;
     auto* px = static_cast<uint32_t*>(card->pixels);
@@ -502,7 +600,6 @@ SDL_Texture* GfxEngine::createRoundedGameCard(SDL_Surface* srcSurf, SDL_Color ac
     if (srcSurf) {
         SDL_Surface* conv = SDL_ConvertSurfaceFormat(srcSurf, SDL_PIXELFORMAT_ABGR8888, 0);
         if (conv) {
-            // Aspect-fill (object-fit: cover) centered slightly above middle so game title/art pops!
             float srcAspect = static_cast<float>(conv->w) / static_cast<float>(conv->h);
             float dstAspect = static_cast<float>(w) / static_cast<float>(h);
             SDL_Rect crop {0, 0, conv->w, conv->h};
@@ -526,7 +623,6 @@ SDL_Texture* GfxEngine::createRoundedGameCard(SDL_Surface* srcSurf, SDL_Color ac
         }
     }
 
-    // Apply smooth bottom Cinema dark-fade gradient + subtle glass border + anti-aliased rounded corners
     float bx = w * 0.5f, by = h * 0.5f;
     float rF = static_cast<float>(radius);
     for (int y = 0; y < h; ++y) {
@@ -546,7 +642,6 @@ SDL_Texture* GfxEngine::createRoundedGameCard(SDL_Surface* srcSurf, SDL_Color ac
             float cg = ((c >> 8) & 0xFF) * (1.0f - shade) + 7.0f * shade;
             float cb = ((c >> 16) & 0xFF) * (1.0f - shade) + 12.0f * shade;
 
-            // Subtle 1px inner glass highlight border
             float borderMix = smoothstep(-2.0f, -0.8f, d) * 0.16f;
             cr = cr * (1.0f - borderMix) + 255.0f * borderMix;
             cg = cg * (1.0f - borderMix) + 255.0f * borderMix;
@@ -560,14 +655,19 @@ SDL_Texture* GfxEngine::createRoundedGameCard(SDL_Surface* srcSurf, SDL_Color ac
             );
         }
     }
+    return card;
+}
 
+SDL_Texture* GfxEngine::createRoundedGameCard(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius) {
+    SDL_Surface* card = buildRoundedGameCardSurface(srcSurf, accent, w, h, radius);
+    if (!card) return nullptr;
     SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, card);
     if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_FreeSurface(card);
     return tex;
 }
 
-SDL_Texture* GfxEngine::createRoundedBoxArt(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius) {
+SDL_Surface* GfxEngine::buildRoundedBoxArtSurface(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius) {
     SDL_Surface* box = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ABGR8888);
     if (!box) return nullptr;
     auto* px = static_cast<uint32_t*>(box->pixels);
@@ -608,7 +708,6 @@ SDL_Texture* GfxEngine::createRoundedBoxArt(SDL_Surface* srcSurf, SDL_Color acce
             if (mask <= 0.001f) { px[y * w + x] = 0; continue; }
             uint32_t c = px[y * w + x];
             float cr = c & 0xFF, cg = (c >> 8) & 0xFF, cb = (c >> 16) & 0xFF;
-            // Subtle crisp 1.5px glass rim around cover art
             float rim = smoothstep(-2.2f, -0.7f, d) * 0.26f;
             cr = cr * (1.0f - rim) + 255.0f * rim;
             cg = cg * (1.0f - rim) + 255.0f * rim;
@@ -621,7 +720,12 @@ SDL_Texture* GfxEngine::createRoundedBoxArt(SDL_Surface* srcSurf, SDL_Color acce
             );
         }
     }
+    return box;
+}
 
+SDL_Texture* GfxEngine::createRoundedBoxArt(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius) {
+    SDL_Surface* box = buildRoundedBoxArtSurface(srcSurf, accent, w, h, radius);
+    if (!box) return nullptr;
     SDL_Texture* tex = SDL_CreateTextureFromSurface(m_renderer, box);
     if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_FreeSurface(box);
@@ -692,6 +796,86 @@ SDL_Texture* GfxEngine::createHomebrewTile(SDL_Surface* iconSurf, SDL_Color base
     if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_FreeSurface(tile);
     return tex;
+}
+
+namespace {
+struct ZstSurfHeader {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t width;
+    uint32_t height;
+    uint64_t sig;
+    uint32_t rawBytes;
+    uint32_t compBytes;
+};
+constexpr uint32_t ZST_SURF_MAGIC = 0x5A535246; // 'ZSRF'
+} // namespace
+
+SDL_Surface* GfxEngine::loadCachedSurfaceZst(const std::string& path, uint64_t expectedSig) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return nullptr;
+    ZstSurfHeader hdr {};
+    if (std::fread(&hdr, sizeof(hdr), 1, f) != 1 ||
+        hdr.magic != ZST_SURF_MAGIC || hdr.version != 1 ||
+        hdr.sig != expectedSig ||
+        hdr.width == 0 || hdr.height == 0 || hdr.width > 1280 || hdr.height > 720 ||
+        hdr.rawBytes != hdr.width * hdr.height * 4 ||
+        hdr.compBytes == 0 || hdr.compBytes > 4 * 1024 * 1024) {
+        std::fclose(f);
+        return nullptr;
+    }
+
+    std::vector<uint8_t> comp(hdr.compBytes);
+    if (std::fread(comp.data(), 1, hdr.compBytes, f) != hdr.compBytes) {
+        std::fclose(f);
+        return nullptr;
+    }
+    std::fclose(f);
+
+    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, static_cast<int>(hdr.width), static_cast<int>(hdr.height), 32, SDL_PIXELFORMAT_ABGR8888);
+    if (!surf) return nullptr;
+
+    size_t dec = ZSTD_decompress(surf->pixels, hdr.rawBytes, comp.data(), comp.size());
+    if (ZSTD_isError(dec) || dec != hdr.rawBytes) {
+        SDL_FreeSurface(surf);
+        return nullptr;
+    }
+    return surf;
+}
+
+void GfxEngine::saveCachedSurfaceZst(const std::string& path, SDL_Surface* surf, uint64_t sig) {
+    if (!surf || !surf->pixels || surf->w <= 0 || surf->h <= 0) return;
+    uint32_t rawBytes = static_cast<uint32_t>(surf->w * surf->h * 4);
+    size_t maxComp = ZSTD_compressBound(rawBytes);
+    std::vector<uint8_t> comp(maxComp);
+    size_t compSz = ZSTD_compress(comp.data(), comp.size(), surf->pixels, rawBytes, 1);
+    if (ZSTD_isError(compSz) || compSz == 0) return;
+
+    mkdir("sdmc:/monolith", 0777);
+    mkdir("sdmc:/monolith/cache", 0777);
+    mkdir("sdmc:/monolith/cache/art", 0777);
+
+    ZstSurfHeader hdr {};
+    hdr.magic     = ZST_SURF_MAGIC;
+    hdr.version   = 1;
+    hdr.width     = static_cast<uint32_t>(surf->w);
+    hdr.height    = static_cast<uint32_t>(surf->h);
+    hdr.sig       = sig;
+    hdr.rawBytes  = rawBytes;
+    hdr.compBytes = static_cast<uint32_t>(compSz);
+
+    std::string tmpPath = path + ".tmp";
+    FILE* f = std::fopen(tmpPath.c_str(), "wb");
+    if (!f) return;
+    bool ok = (std::fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
+              (std::fwrite(comp.data(), 1, compSz, f) == compSz);
+    std::fclose(f);
+    if (ok) {
+        std::remove(path.c_str());
+        std::rename(tmpPath.c_str(), path.c_str());
+    } else {
+        std::remove(tmpPath.c_str());
+    }
 }
 
 } // namespace monolith

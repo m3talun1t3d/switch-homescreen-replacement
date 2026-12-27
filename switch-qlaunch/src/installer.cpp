@@ -314,6 +314,74 @@ bool endsWithIgnoreCase(const std::string& s, const std::string& suf) {
     return true;
 }
 
+std::string jsonEscapeStatus(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 16);
+    for (unsigned char c : s) {
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n' || c == '\r' || c == '\t') out += ' ';
+        else if (c >= 0x20) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+std::string extractPcBaseUrl(const std::string& url) {
+    if (url.empty()) return "";
+    size_t pos = url.find("/download/");
+    if (pos != std::string::npos && pos > 7) {
+        return url.substr(0, pos);
+    }
+    size_t scheme = url.find("://");
+    if (scheme == std::string::npos) return "";
+    size_t slash = url.find('/', scheme + 3);
+    return (slash == std::string::npos) ? url : url.substr(0, slash);
+}
+
+size_t discardWriteCb(void*, size_t size, size_t nmemb, void*) {
+    return size * nmemb;
+}
+
+// Best-effort lightweight telemetry ping to the PC Server GUI (/api/install-status)
+void postInstallStatus(const std::string& pcBaseUrl,
+                       const InstallJob& snap,
+                       const char* eventName,
+                       const std::string& errMsg = "") {
+    if (pcBaseUrl.empty()) return;
+    CURL* curl = curl_easy_init();
+    if (!curl) return;
+
+    std::ostringstream js;
+    js << "{\"event\":\"" << eventName << "\""
+       << ",\"jobId\":\"" << jsonEscapeStatus(snap.id) << "\""
+       << ",\"title\":\"" << jsonEscapeStatus(snap.title) << "\""
+       << ",\"stage\":\"" << jsonEscapeStatus(snap.stageText) << "\""
+       << ",\"progress\":" << snap.progress
+       << ",\"speedMBs\":" << snap.speedMBs
+       << ",\"doneBytes\":" << snap.doneBytes
+       << ",\"totalBytes\":" << snap.totalBytes
+       << ",\"error\":\"" << jsonEscapeStatus(errMsg) << "\"}";
+    std::string body = js.str();
+    std::string endpoint = pcBaseUrl + "/api/install-status";
+
+    struct curl_slist* hdrs = nullptr;
+    hdrs = curl_slist_append(hdrs, "Content-Type: application/json");
+
+    curl_easy_setopt(curl, CURLOPT_URL, endpoint.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, discardWriteCb);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 800L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 1200L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_perform(curl);
+
+    curl_slist_free_all(hdrs);
+    curl_easy_cleanup(curl);
+}
+
 // High-speed TCP socket options for Switch BSD stack (2 MB recv window + TCP_NODELAY)
 int curlSockOptCb(void*, curl_socket_t curlfd, curlsocktype) {
     int rcvBuf = 2 * 1024 * 1024;
@@ -577,6 +645,7 @@ struct NczStreamDecoder {
 
     // Output (decompressed NCA) cursor & active AES-128-CTR section state
     u64 ncaWriteOff = NCZ_HEADER_SIZE;
+    size_t secCursor = 0;
     int activeSecIdx = -1;
     Aes128CtrContext aesCtx {};
     bool aesActive = false;
@@ -601,6 +670,10 @@ struct NczStreamDecoder {
               std::vector<u32> blkSizes) {
         pipe = p;
         sections = std::move(secs);
+        std::sort(sections.begin(), sections.end(), [](const NczSection& a, const NczSection& b) {
+            return a.offset < b.offset;
+        });
+        secCursor = 0;
         hasBlocks = blocksMode;
         blockDecompSize = blkSize;
         totalDecompSize = totDecomp;
@@ -622,17 +695,20 @@ struct NczStreamDecoder {
     bool emitPlaintext(u8* data, size_t len) {
         size_t pos = 0;
         while (pos < len) {
-            // Find section containing ncaWriteOff (or next section start if in a gap)
+            // Monotonic O(1) cursor lookup (critical for large BKTR patch NCAs with 8,000+ sections!)
+            while (secCursor < sections.size() &&
+                   ncaWriteOff >= sections[secCursor].offset + sections[secCursor].size) {
+                secCursor++;
+            }
+
             int secIdx = -1;
             u64 nextSecStart = UINT64_MAX;
-            for (int i = 0; i < static_cast<int>(sections.size()); ++i) {
-                u64 sStart = sections[i].offset;
-                u64 sEnd   = sStart + sections[i].size;
+            if (secCursor < sections.size()) {
+                u64 sStart = sections[secCursor].offset;
+                u64 sEnd   = sStart + sections[secCursor].size;
                 if (ncaWriteOff >= sStart && ncaWriteOff < sEnd) {
-                    secIdx = i;
-                    break;
-                }
-                if (sStart > ncaWriteOff && sStart < nextSecStart) {
+                    secIdx = static_cast<int>(secCursor);
+                } else {
                     nextSecStart = sStart;
                 }
             }
@@ -819,7 +895,8 @@ bool streamContentToStorage(CURL* curl,
         }
         NczHeader nh {};
         std::memcpy(&nh, nczPrefix.data() + NCZ_HEADER_SIZE, sizeof(nh));
-        if (nh.magic != NCZ_SECTION_MAGIC || nh.total_sections == 0 || nh.total_sections > 4096) {
+        // Large BKTR sparse update NCAs (e.g. Witcher 3) can have 8,000+ crypto subsections
+        if (nh.magic != NCZ_SECTION_MAGIC || nh.total_sections == 0 || nh.total_sections > 262144) {
             outErr = "Invalid NCZSECTN header";
             return false;
         }
@@ -1727,6 +1804,34 @@ void BackgroundInstaller::workerLoop() {
         m_cancelActive.store(false);
         updateWakeFlagFile();
 
+        std::string pcBaseUrl = extractPcBaseUrl(current.sourceUrl);
+        std::atomic<bool> jobFinished{false};
+        std::thread statusReporter;
+        if (!pcBaseUrl.empty()) {
+            std::string jobIdCopy = current.id;
+            InstallJob initialSnap = current;
+            statusReporter = std::thread([this, pcBaseUrl, jobIdCopy, initialSnap, &jobFinished]() {
+                postInstallStatus(pcBaseUrl, initialSnap, "start");
+                while (!jobFinished.load() && m_running.load()) {
+                    for (int i = 0; i < 10 && !jobFinished.load() && m_running.load(); ++i) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    }
+                    if (jobFinished.load() || !m_running.load()) break;
+                    InstallJob snap {};
+                    bool found = false;
+                    {
+                        std::lock_guard<std::mutex> lk(m_mutex);
+                        for (const auto& j : m_jobs) {
+                            if (j.id == jobIdCopy) { snap = j; found = true; break; }
+                        }
+                    }
+                    if (found) {
+                        postInstallStatus(pcBaseUrl, snap, "progress");
+                    }
+                }
+            });
+        }
+
         std::string errMsg;
         bool ok = installNsp(current, current.sourceUrl, current.localFile, errMsg);
 
@@ -1737,6 +1842,7 @@ void BackgroundInstaller::workerLoop() {
         bool wasCancelled = m_cancelActive.load();
         m_cancelActive.store(false);
 
+        InstallJob finalSnap = current;
         {
             std::lock_guard<std::mutex> lk(m_mutex);
             for (auto& j : m_jobs) {
@@ -1746,14 +1852,25 @@ void BackgroundInstaller::workerLoop() {
                     j.speedMBs = 0.0f;
                     if (ok) {
                         j.stageText = "Installed — ready to play!";
+                        if (j.totalBytes > 0) j.doneBytes = j.totalBytes;
                     } else if (wasCancelled) {
                         j.stageText = "Cancelled";
                     } else {
                         j.stageText = errMsg.empty() ? "Install failed" : errMsg;
                     }
+                    finalSnap = j;
                     break;
                 }
             }
+        }
+
+        if (statusReporter.joinable()) {
+            jobFinished.store(true);
+            statusReporter.join();
+        }
+        if (!pcBaseUrl.empty()) {
+            const char* finalEvent = ok ? "done" : (wasCancelled ? "cancelled" : "failed");
+            postInstallStatus(pcBaseUrl, finalSnap, finalEvent, ok ? "" : (wasCancelled ? "Cancelled by user" : errMsg));
         }
 
         if (ok) {

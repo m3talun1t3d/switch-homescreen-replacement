@@ -10,9 +10,13 @@ switch-qlaunch/*.lst
 *.o
 *.d
 
-# PC server runtime cache (large TitleDB JSONs & cached art)
+# PC server runtime cache & PyInstaller outputs
 pc-server/cache/
 pc-server/node_modules/
+pc-server/build/
+pc-server/dist/
+pc-server/dist_installer/
+pc-server/__pycache__/
 
 # Logs & local Switch data
 *.log

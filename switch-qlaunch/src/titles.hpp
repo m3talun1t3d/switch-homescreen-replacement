@@ -9,8 +9,10 @@ namespace monolith {
 std::string formatTitleIdHex(u64 tid);
 u64 parseTitleIdHex(const std::string& hex);
 
-// Enumerates all installed Horizon OS titles via ns service
+// Enumerates all installed Horizon OS titles via ns service (accelerated by SD binary cache)
 std::vector<GameEntry> scanInstalledGames(const AppConfig& cfg);
+void saveTitlesCache(const std::vector<GameEntry>& games);
+void invalidateTitlesCache();
 
 // Queries exact installed Base IDs, Update versions, and DLC IDs for smart LAN update detection
 InstalledInventory scanInstalledInventory(const std::vector<GameEntry>& games);

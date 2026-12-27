@@ -24,6 +24,7 @@ public:
 
     bool isLoading() const { return m_loading.load(); }
     bool isConnected() const { return m_connected.load(); }
+    uint64_t generation() const { return m_generation.load(); }
     std::string statusMessage() const;
     std::vector<LanGameEntry> games() const;
 
@@ -37,6 +38,7 @@ private:
     std::atomic<bool> m_stop{false};
     std::atomic<bool> m_loading{false};
     std::atomic<bool> m_connected{false};
+    std::atomic<uint64_t> m_generation{0};
     std::thread m_worker;
 };
 

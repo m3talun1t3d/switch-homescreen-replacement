@@ -12,6 +12,7 @@ namespace monolith {
 
 struct GameMetadataRecord {
     std::string titleIdHex;
+    std::string name;
     std::string description;
     std::string publisher;
     std::string genre;
@@ -32,6 +33,8 @@ public:
     // Start background sync for any installed games missing real description, banner, or box art.
     // Set forceRefresh=true to re-fetch even if already cached.
     void syncAsync(const std::string& pcServerUrl, const std::vector<GameEntry>& games, bool forceRefresh = false);
+    // Download & cache missing HD banners + box art for Home Network (PC) catalog games
+    void syncLanArtAsync(const std::string& pcServerUrl, const std::vector<LanGameEntry>& lanGames);
     void stop();
 
     // Drain newly fetched metadata/artwork records to apply live on the UI thread
@@ -43,10 +46,12 @@ public:
 
 private:
     std::atomic<bool> m_stop { false };
+    std::atomic<bool> m_lanStop { false };
     std::atomic<bool> m_syncing { false };
     std::atomic<int> m_syncedCount { 0 };
     std::atomic<int> m_totalToSync { 0 };
     std::thread m_worker;
+    std::thread m_lanWorker;
 
     mutable std::mutex m_mutex;
     std::vector<GameMetadataRecord> m_updates;

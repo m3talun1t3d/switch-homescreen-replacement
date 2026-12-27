@@ -1,8 +1,11 @@
 #include "lan_catalog.hpp"
+#include "config.hpp"
 #include "titles.hpp"
 
 #include <curl/curl.h>
+#include <cstdio>
 #include <cstdlib>
+#include <sys/stat.h>
 
 namespace monolith {
 
@@ -38,7 +41,29 @@ static std::string jsonStrField(const std::string& obj, const std::string& key) 
     std::string out;
     for (size_t i = p + 1; i < obj.size(); ++i) {
         if (obj[i] == '\\' && i + 1 < obj.size()) {
-            out.push_back(obj[++i]);
+            char esc = obj[++i];
+            if (esc == 'n' || esc == 'r' || esc == 't') out.push_back(' ');
+            else if (esc == '"' || esc == '\\' || esc == '/') out.push_back(esc);
+            else if (esc == 'u' && i + 4 < obj.size()) {
+                unsigned int cp = 0;
+                std::sscanf(obj.substr(i + 1, 4).c_str(), "%4x", &cp);
+                i += 4;
+                if (cp == 0x2018 || cp == 0x2019) out.push_back('\'');
+                else if (cp == 0x201C || cp == 0x201D) out.push_back('"');
+                else if (cp == 0x2013 || cp == 0x2014) out += "-";
+                else if (cp == 0x2026) out += "...";
+                else if (cp == 0x2022) out += "\xE2\x80\xA2";
+                else if (cp == 0x2122 || cp == 0x00AE) { /* strip TM/R */ }
+                else if (cp >= 0x20 && cp < 0x7F) out.push_back(static_cast<char>(cp));
+                else if (cp >= 0x80 && cp <= 0x7FF) {
+                    out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                } else if (cp >= 0x800) {
+                    out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                }
+            }
         } else if (obj[i] == '"') {
             break;
         } else {
@@ -219,14 +244,36 @@ void LanCatalogClient::parseCatalogJson(const std::string& json, const Installed
                 std::string obj = json.substr(ob, cb - ob + 1);
                 LanGameEntry item;
                 item.baseTitleIdHex = jsonStrField(obj, "baseId");
+                item.artIdHex       = jsonStrField(obj, "artId");
+                if (item.artIdHex.empty()) item.artIdHex = item.baseTitleIdHex;
                 item.baseTitleId    = parseTitleIdHex(item.baseTitleIdHex);
                 item.title          = jsonStrField(obj, "title");
+                item.publisher      = jsonStrField(obj, "publisher");
+                item.genre          = jsonStrField(obj, "genre");
+                item.releaseYear    = jsonStrField(obj, "releaseYear");
+                item.players        = static_cast<int>(jsonNumField(obj, "players"));
+                item.description    = jsonStrField(obj, "description");
                 item.hasBase        = jsonBoolField(obj, "hasBase");
                 item.hasUpdate      = jsonBoolField(obj, "hasUpdate");
                 item.updateVersion  = static_cast<u32>(jsonNumField(obj, "updateVersion"));
                 item.dlcCount       = static_cast<int>(jsonNumField(obj, "dlcCount"));
                 item.totalSizeBytes = static_cast<u64>(jsonNumField(obj, "totalSize"));
                 item.sizeGB         = jsonNumField(obj, "sizeGB");
+
+                // Deterministic Cinema accent & check if HD banner/box art is already cached on SD
+                static const SDL_Color palette[] = {
+                    {56, 189, 248, 255}, {245, 158, 11, 255}, {192, 132, 252, 255},
+                    {45, 212, 191, 255}, {251, 113, 133, 255}, {96, 165, 250, 255}
+                };
+                u64 seed = item.baseTitleId ? item.baseTitleId : static_cast<u64>(parsed.size());
+                item.accentColor = palette[seed % 6];
+                if (item.artIdHex.size() == 16) {
+                    struct stat ast {};
+                    std::string bp = std::string(ART_DIR) + "/" + item.artIdHex + "_banner.jpg";
+                    std::string xp = std::string(ART_DIR) + "/" + item.artIdHex + "_box.jpg";
+                    if (stat(bp.c_str(), &ast) == 0 && ast.st_size >= 1024) item.bannerPath = bp;
+                    if (stat(xp.c_str(), &ast) == 0 && ast.st_size >= 1024) item.boxArtPath = xp;
+                }
 
                 // Parse nested "files": [ { ... }, ... ]
                 size_t fKey = obj.find("\"files\"");
@@ -274,6 +321,7 @@ void LanCatalogClient::parseCatalogJson(const std::string& json, const Installed
     m_games = std::move(parsed);
     m_status = "Connected • " + std::to_string(m_games.size()) + " games";
     if (updatesCount > 0) m_status += " (" + std::to_string(updatesCount) + " updates available)";
+    m_generation.fetch_add(1);
 }
 
 void LanCatalogClient::recomputeStatuses(const InstalledInventory& inv) {

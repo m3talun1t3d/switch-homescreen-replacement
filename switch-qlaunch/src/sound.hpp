@@ -3,8 +3,10 @@
 #include <SDL2/SDL.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace monolith {
@@ -49,11 +51,14 @@ private:
 
     bool loadCustomWav(const char* path, std::vector<int16_t>& outStereo48k);
     void synthesizeBuiltInSfx();
-    void synthesizeBuiltInAmbience();
+    void synthesizeBuiltInAmbience(std::vector<int16_t>& outBgm);
+    void bgmWorkerFunc();
 
     SDL_AudioDeviceID m_devId = 0;
     bool m_sfxEnabled = true;
     bool m_bgmEnabled = true;
+    std::atomic<bool> m_stopping {false};
+    std::thread m_bgmThread;
 
     std::array<std::vector<int16_t>, static_cast<int>(SfxId::Count)> m_sfx;
     std::vector<int16_t> m_bgm;

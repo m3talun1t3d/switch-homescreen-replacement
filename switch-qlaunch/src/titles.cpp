@@ -36,6 +36,106 @@ static SDL_Color pickAccentForId(u64 seed) {
     return palette[seed % (sizeof(palette) / sizeof(palette[0]))];
 }
 
+static const char* TITLES_CACHE_PATH = "sdmc:/monolith/cache/titles_v1.bin";
+static constexpr uint32_t TITLES_CACHE_MAGIC = 0x4D544C43; // 'MTLC'
+
+static void writeCacheStr(FILE* f, const std::string& s) {
+    uint32_t len = static_cast<uint32_t>(s.size());
+    std::fwrite(&len, sizeof(len), 1, f);
+    if (len > 0) std::fwrite(s.data(), 1, len, f);
+}
+
+static bool readCacheStr(FILE* f, std::string& out) {
+    uint32_t len = 0;
+    if (std::fread(&len, sizeof(len), 1, f) != 1 || len > 16384) return false;
+    out.resize(len);
+    if (len > 0 && std::fread(&out[0], 1, len, f) != len) return false;
+    return true;
+}
+
+void saveTitlesCache(const std::vector<GameEntry>& games) {
+    mkdir("sdmc:/monolith", 0777);
+    mkdir("sdmc:/monolith/cache", 0777);
+    std::string tmp = std::string(TITLES_CACHE_PATH) + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return;
+
+    uint32_t magic = TITLES_CACHE_MAGIC;
+    uint32_t ver = 1;
+    uint32_t cnt = static_cast<uint32_t>(games.size());
+    std::fwrite(&magic, sizeof(magic), 1, f);
+    std::fwrite(&ver, sizeof(ver), 1, f);
+    std::fwrite(&cnt, sizeof(cnt), 1, f);
+
+    for (const auto& g : games) {
+        std::fwrite(&g.titleId, sizeof(g.titleId), 1, f);
+        int32_t pl = g.players;
+        uint8_t metaFlag = g.hasRealMeta ? 1 : 0;
+        std::fwrite(&pl, sizeof(pl), 1, f);
+        std::fwrite(&metaFlag, sizeof(metaFlag), 1, f);
+        writeCacheStr(f, g.name);
+        writeCacheStr(f, g.publisher);
+        writeCacheStr(f, g.displayVersion);
+        writeCacheStr(f, g.genre);
+        writeCacheStr(f, g.releaseYear);
+        writeCacheStr(f, g.description);
+        writeCacheStr(f, g.customArtPath);
+        writeCacheStr(f, g.boxArtPath);
+        writeCacheStr(f, g.iconCachePath);
+    }
+    std::fclose(f);
+    std::remove(TITLES_CACHE_PATH);
+    std::rename(tmp.c_str(), TITLES_CACHE_PATH);
+}
+
+void invalidateTitlesCache() {
+    std::remove(TITLES_CACHE_PATH);
+}
+
+static std::unordered_map<u64, GameEntry> loadTitlesCacheMap() {
+    std::unordered_map<u64, GameEntry> map;
+    FILE* f = std::fopen(TITLES_CACHE_PATH, "rb");
+    if (!f) return map;
+
+    uint32_t magic = 0, ver = 0, cnt = 0;
+    if (std::fread(&magic, sizeof(magic), 1, f) != 1 ||
+        std::fread(&ver, sizeof(ver), 1, f) != 1 ||
+        std::fread(&cnt, sizeof(cnt), 1, f) != 1 ||
+        magic != TITLES_CACHE_MAGIC || ver != 1 || cnt > 1024) {
+        std::fclose(f);
+        return map;
+    }
+
+    map.reserve(cnt);
+    for (uint32_t i = 0; i < cnt; ++i) {
+        GameEntry g;
+        int32_t pl = 0;
+        uint8_t metaFlag = 0;
+        if (std::fread(&g.titleId, sizeof(g.titleId), 1, f) != 1 ||
+            std::fread(&pl, sizeof(pl), 1, f) != 1 ||
+            std::fread(&metaFlag, sizeof(metaFlag), 1, f) != 1 ||
+            !readCacheStr(f, g.name) ||
+            !readCacheStr(f, g.publisher) ||
+            !readCacheStr(f, g.displayVersion) ||
+            !readCacheStr(f, g.genre) ||
+            !readCacheStr(f, g.releaseYear) ||
+            !readCacheStr(f, g.description) ||
+            !readCacheStr(f, g.customArtPath) ||
+            !readCacheStr(f, g.boxArtPath) ||
+            !readCacheStr(f, g.iconCachePath)) {
+            map.clear();
+            break;
+        }
+        g.titleIdHex = formatTitleIdHex(g.titleId);
+        g.players = pl;
+        g.hasRealMeta = (metaFlag != 0);
+        g.accentColor = pickAccentForId(g.titleId);
+        map[g.titleId] = std::move(g);
+    }
+    std::fclose(f);
+    return map;
+}
+
 std::vector<GameEntry> scanInstalledGames(const AppConfig& cfg) {
     std::vector<GameEntry> out;
 
@@ -48,11 +148,26 @@ std::vector<GameEntry> scanInstalledGames(const AppConfig& cfg) {
         return out;
     }
 
-    auto* ctrl = new NsApplicationControlData();
+    auto cachedMap = loadTitlesCacheMap();
+    bool cacheDirty = false;
+    NsApplicationControlData* ctrl = nullptr;
+    out.reserve(static_cast<size_t>(total));
+
     for (s32 i = 0; i < total; ++i) {
         u64 tid = records[i].application_id;
         if (tid == 0) continue;
 
+        auto it = cachedMap.find(tid);
+        if (it != cachedMap.end() && it->second.name.rfind("Switch Title ", 0) != 0) {
+            GameEntry entry = std::move(it->second);
+            entry.favorite = (cfg.favorites.count(entry.titleIdHex) > 0);
+            out.push_back(std::move(entry));
+            continue;
+        }
+
+        // Cache miss (first boot or newly installed game): query Horizon ns & persist icon to SD
+        cacheDirty = true;
+        if (!ctrl) ctrl = new NsApplicationControlData();
         std::memset(ctrl, 0, sizeof(NsApplicationControlData));
         u64 actualSize = 0;
         Result crc = nsGetApplicationControlData(NsApplicationControlSource_Storage, tid, ctrl, sizeof(NsApplicationControlData), &actualSize);
@@ -69,13 +184,36 @@ std::vector<GameEntry> scanInstalledGames(const AppConfig& cfg) {
                 entry.name = lang->name;
                 entry.publisher = lang->author;
             }
+            if (entry.name.empty()) {
+                for (int j = 0; j < 16; ++j) {
+                    if (ctrl->nacp.lang[j].name[0] != '\0') {
+                        entry.name = ctrl->nacp.lang[j].name;
+                        if (entry.publisher.empty() && ctrl->nacp.lang[j].author[0] != '\0') {
+                            entry.publisher = ctrl->nacp.lang[j].author;
+                        }
+                        break;
+                    }
+                }
+            }
             if (ctrl->nacp.display_version[0] != '\0') {
                 entry.displayVersion = ctrl->nacp.display_version;
             }
 
             size_t iconSize = actualSize - sizeof(NacpStruct);
             if (iconSize > 0 && iconSize <= sizeof(ctrl->icon)) {
-                entry.iconJpeg.assign(ctrl->icon, ctrl->icon + iconSize);
+                mkdir("sdmc:/monolith", 0777);
+                mkdir("sdmc:/monolith/cache", 0777);
+                mkdir("sdmc:/monolith/cache/icons", 0777);
+                std::string icPath = "sdmc:/monolith/cache/icons/" + entry.titleIdHex + ".jpg";
+                if (FILE* icf = std::fopen(icPath.c_str(), "wb")) {
+                    if (std::fwrite(ctrl->icon, 1, iconSize, icf) == iconSize) {
+                        entry.iconCachePath = icPath;
+                    }
+                    std::fclose(icf);
+                }
+                if (entry.iconCachePath.empty()) {
+                    entry.iconJpeg.assign(ctrl->icon, ctrl->icon + iconSize);
+                }
             }
         }
 
@@ -85,6 +223,9 @@ std::vector<GameEntry> scanInstalledGames(const AppConfig& cfg) {
 
         GameMetadataRecord cached {};
         if (loadCachedGameMetadata(entry.titleIdHex, cached)) {
+            if ((entry.name.empty() || entry.name.rfind("Switch Title ", 0) == 0) && !cached.name.empty()) {
+                entry.name = cached.name;
+            }
             if (!cached.description.empty()) {
                 entry.description = cached.description;
                 entry.hasRealMeta = true;
@@ -107,7 +248,11 @@ std::vector<GameEntry> scanInstalledGames(const AppConfig& cfg) {
 
         out.push_back(std::move(entry));
     }
-    delete ctrl;
+    if (ctrl) delete ctrl;
+
+    if (cacheDirty || out.size() != cachedMap.size()) {
+        saveTitlesCache(out);
+    }
 
     std::stable_sort(out.begin(), out.end(), [](const GameEntry& a, const GameEntry& b) {
         return a.favorite && !b.favorite;

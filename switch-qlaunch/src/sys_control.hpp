@@ -12,6 +12,9 @@ void exitSystemServices();
 // Refreshes Wi-Fi IP, battery, brightness, Bluetooth, TV, sleep, console info, and SD/NAND free space
 SystemStatus querySystemStatus();
 
+// Lightweight HUD-only poll (battery %, charger, Wi-Fi IP) — zero filesystem or setsys stalls
+void pollHudSystemStatus(SystemStatus& st);
+
 // Display & Audio controls
 bool adjustBrightness(float delta, float* outNewLevel = nullptr);
 bool toggleAutoBrightness(bool* outNewState = nullptr);
@@ -40,10 +43,14 @@ Result deleteSoftwareCompletely(u64 titleId);
 Result archiveSoftware(u64 titleId);
 Result cleanupRedundantSoftware();
 
-// Save Data Management
+// Save Data Management (list, delete, backup, restore — JKSV replacement!)
 std::vector<SaveDataEntry> scanSaveDataEntries(const std::vector<GameEntry>& games,
                                                const std::vector<UserProfileEntry>& users);
 Result deleteSaveDataEntry(const SaveDataEntry& entry);
+bool backupSaveDataEntry(const SaveDataEntry& entry, std::string& outBackupPath, std::string& outErr);
+std::vector<SaveBackupEntry> listSaveBackups(const SaveDataEntry& entry);
+bool restoreSaveDataEntry(const SaveDataEntry& entry, const std::string& backupFolderPath, std::string& outErr);
+int backupAllSaveData(const std::vector<SaveDataEntry>& entries, int& outFailed);
 
 // Atmosphere Sysmodules Management (live start/stop via pm:shell + boot2.flag toggle)
 std::vector<SysmoduleEntry> scanSysmodules();

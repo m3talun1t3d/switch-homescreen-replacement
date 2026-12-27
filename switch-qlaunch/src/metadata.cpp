@@ -233,6 +233,7 @@ bool saveCachedMetaJson(const GameMetadataRecord& rec) {
     if (!f.is_open()) return false;
     f << "{\n";
     f << "  \"id\": \"" << jsonEscape(rec.titleIdHex) << "\",\n";
+    f << "  \"name\": \"" << jsonEscape(rec.name) << "\",\n";
     f << "  \"publisher\": \"" << jsonEscape(rec.publisher) << "\",\n";
     f << "  \"genre\": \"" << jsonEscape(rec.genre) << "\",\n";
     f << "  \"releaseYear\": \"" << jsonEscape(rec.releaseYear) << "\",\n";
@@ -296,13 +297,14 @@ bool loadCachedGameMetadata(const std::string& titleIdHex, GameMetadataRecord& o
     ss << f.rdbuf();
     std::string body = ss.str();
 
+    out.name        = jsonUnescapeStr(body, "name");
     out.description = jsonUnescapeStr(body, "description");
     out.publisher   = jsonUnescapeStr(body, "publisher");
     out.genre       = jsonUnescapeStr(body, "genre");
     out.releaseYear = jsonUnescapeStr(body, "releaseYear");
     out.players     = jsonIntField(body, "players");
 
-    return (!out.description.empty() || !out.bannerPath.empty() || !out.boxArtPath.empty());
+    return (!out.name.empty() || !out.description.empty() || !out.bannerPath.empty() || !out.boxArtPath.empty());
 }
 
 GameMetadataClient::~GameMetadataClient() {
@@ -311,8 +313,12 @@ GameMetadataClient::~GameMetadataClient() {
 
 void GameMetadataClient::stop() {
     m_stop.store(true);
+    m_lanStop.store(true);
     if (m_worker.joinable()) {
         m_worker.join();
+    }
+    if (m_lanWorker.joinable()) {
+        m_lanWorker.join();
     }
     m_syncing.store(false);
 }
@@ -346,11 +352,12 @@ void GameMetadataClient::syncAsync(const std::string& pcServerUrl, const std::ve
         if (g.titleIdHex.size() != 16) continue;
         std::string bannerPath = std::string(ART_DIR) + "/" + g.titleIdHex + "_banner.jpg";
         std::string boxPath    = std::string(ART_DIR) + "/" + g.titleIdHex + "_box.jpg";
-        bool needMeta   = forceRefresh || !g.hasRealMeta;
+        bool isFallbackName = (g.name.empty() || g.name.rfind("Switch Title ", 0) == 0);
+        bool needMeta   = forceRefresh || !g.hasRealMeta || isFallbackName;
         bool needBanner = forceRefresh || !fileExistsNonEmpty(bannerPath);
         bool needBox    = forceRefresh || !fileExistsNonEmpty(boxPath);
         if (needMeta || needBanner || needBox) {
-            queue.push_back({ g.titleIdHex, g.name, needMeta, needBanner, needBox });
+            queue.push_back({ g.titleIdHex, isFallbackName ? std::string() : g.name, needMeta, needBanner, needBox });
         }
     }
     if (queue.empty()) return;
@@ -393,13 +400,19 @@ void GameMetadataClient::syncAsync(const std::string& pcServerUrl, const std::ve
                     std::string metaUrl = baseUrl + "/api/meta/" + item.tid;
                     if (!nameQuery.empty()) metaUrl += "?" + nameQuery;
                     if (httpGetString(curl, metaUrl, body, 6L, &m_stop)) {
+                        std::string nm   = jsonUnescapeStr(body, "name");
                         std::string desc = jsonUnescapeStr(body, "description");
+                        if (!nm.empty()) rec.name = nm;
                         if (!desc.empty()) {
                             rec.description = desc;
                             rec.publisher   = jsonUnescapeStr(body, "publisher");
                             rec.genre       = jsonUnescapeStr(body, "genre");
                             rec.releaseYear = jsonUnescapeStr(body, "releaseYear");
                             rec.players     = jsonIntField(body, "players");
+                            gotMeta = true;
+                        } else if (!nm.empty()) {
+                            std::string pub = jsonUnescapeStr(body, "publisher");
+                            if (!pub.empty()) rec.publisher = pub;
                             gotMeta = true;
                         }
                     }
@@ -458,6 +471,72 @@ void GameMetadataClient::syncAsync(const std::string& pcServerUrl, const std::ve
 
         curl_easy_cleanup(curl);
         m_syncing.store(false);
+    });
+}
+
+void GameMetadataClient::syncLanArtAsync(const std::string& pcServerUrl, const std::vector<LanGameEntry>& lanGames) {
+    m_lanStop.store(true);
+    if (m_lanWorker.joinable()) m_lanWorker.join();
+    if (lanGames.empty() || pcServerUrl.empty()) return;
+
+    mkdir(CONFIG_DIR, 0777);
+    mkdir(ART_DIR, 0777);
+
+    struct LanArtTarget {
+        std::string tid;
+        std::string name;
+        bool needBanner;
+        bool needBox;
+    };
+    std::vector<LanArtTarget> queue;
+    for (const auto& g : lanGames) {
+        std::string tid = g.artIdHex.size() == 16 ? g.artIdHex : g.baseTitleIdHex;
+        if (tid.size() != 16) continue;
+        std::string bannerPath = std::string(ART_DIR) + "/" + tid + "_banner.jpg";
+        std::string boxPath    = std::string(ART_DIR) + "/" + tid + "_box.jpg";
+        bool needB = !fileExistsNonEmpty(bannerPath);
+        bool needX = !fileExistsNonEmpty(boxPath);
+        if (needB || needX) {
+            queue.push_back({ tid, g.title, needB, needX });
+        }
+    }
+    if (queue.empty()) return;
+
+    std::string baseUrl = pcServerUrl;
+    while (!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
+
+    m_lanStop.store(false);
+    m_lanWorker = std::thread([this, baseUrl, queue = std::move(queue)]() {
+        CURL* curl = curl_easy_init();
+        if (!curl) return;
+
+        for (const auto& item : queue) {
+            if (m_lanStop.load()) break;
+            GameMetadataRecord rec;
+            rec.titleIdHex = item.tid;
+            bool changed = false;
+            std::string nameQuery = item.name.empty() ? "" : ("&name=" + urlEncode(item.name));
+
+            if (item.needBanner && !m_lanStop.load()) {
+                std::string bp = std::string(ART_DIR) + "/" + item.tid + "_banner.jpg";
+                if (httpDownloadImage(curl, baseUrl + "/api/art/" + item.tid + "?type=banner" + nameQuery, bp, &m_lanStop)) {
+                    rec.bannerPath = bp;
+                    changed = true;
+                }
+            }
+            if (item.needBox && !m_lanStop.load()) {
+                std::string xp = std::string(ART_DIR) + "/" + item.tid + "_box.jpg";
+                if (httpDownloadImage(curl, baseUrl + "/api/art/" + item.tid + "?type=icon" + nameQuery, xp, &m_lanStop)) {
+                    rec.boxArtPath = xp;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                std::lock_guard<std::mutex> lk(m_mutex);
+                m_updates.push_back(std::move(rec));
+            }
+        }
+        curl_easy_cleanup(curl);
     });
 }
 

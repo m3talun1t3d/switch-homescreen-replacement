@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fstream>
 #include <sstream>
@@ -188,6 +189,28 @@ SystemStatus querySystemStatus() {
     }
 
     return st;
+}
+
+void pollHudSystemStatus(SystemStatus& st) {
+    u32 ip = 0;
+    if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip != 0) {
+        st.wifiConnected = true;
+        struct in_addr addr {};
+        addr.s_addr = ip;
+        char buf[INET_ADDRSTRLEN] {};
+        if (inet_ntop(AF_INET, &addr, buf, sizeof(buf))) {
+            st.ipAddress = buf;
+        }
+    } else {
+        st.wifiConnected = false;
+    }
+
+    if (g_psmOk) {
+        u32 pct = 100;
+        if (R_SUCCEEDED(psmGetBatteryChargePercentage(&pct))) st.batteryPercent = pct;
+        PsmChargerType ctype = PsmChargerType_Unconnected;
+        if (R_SUCCEEDED(psmGetChargerType(&ctype))) st.charging = (ctype != PsmChargerType_Unconnected);
+    }
 }
 
 bool adjustBrightness(float delta, float* outNewLevel) {
@@ -582,6 +605,206 @@ Result deleteSaveDataEntry(const SaveDataEntry& entry) {
             static_cast<FsSaveDataSpaceId>(entry.saveDataSpaceId), entry.saveDataId);
     }
     return rc;
+}
+
+static std::string sanitizePathToken(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (unsigned char c : in) {
+        if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            out.push_back('_');
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out.empty()) out = "Save";
+    if (out.size() > 48) out.resize(48);
+    return out;
+}
+
+static void mkdirRecursiveSimple(const std::string& dir) {
+    size_t pos = dir.find('/');
+    while (pos != std::string::npos) {
+        std::string sub = dir.substr(0, pos);
+        if (!sub.empty() && sub.back() != ':') mkdir(sub.c_str(), 0777);
+        pos = dir.find('/', pos + 1);
+    }
+    mkdir(dir.c_str(), 0777);
+}
+
+static bool copyTreeSave(const std::string& srcDir, const std::string& dstDir, std::string& outErr) {
+    mkdirRecursiveSimple(dstDir);
+    DIR* d = opendir(srcDir.c_str());
+    if (!d) {
+        outErr = "Failed to open source directory";
+        return false;
+    }
+    std::vector<u8> buf(256 * 1024);
+    struct dirent* ent = nullptr;
+    bool ok = true;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string name = ent->d_name;
+        if (name == "." || name == "..") continue;
+        std::string sPath = (srcDir.back() == '/') ? (srcDir + name) : (srcDir + "/" + name);
+        std::string dPath = (dstDir.back() == '/') ? (dstDir + name) : (dstDir + "/" + name);
+        struct stat st {};
+        if (stat(sPath.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (!copyTreeSave(sPath, dPath, outErr)) { ok = false; break; }
+        } else {
+            FILE* in = std::fopen(sPath.c_str(), "rb");
+            if (!in) { outErr = "Failed to read save file"; ok = false; break; }
+            FILE* out = std::fopen(dPath.c_str(), "wb");
+            if (!out) { std::fclose(in); outErr = "Failed to write file (check space)"; ok = false; break; }
+            while (true) {
+                size_t n = std::fread(buf.data(), 1, buf.size(), in);
+                if (n == 0) break;
+                if (std::fwrite(buf.data(), 1, n, out) != n) {
+                    outErr = "Write error during save copy";
+                    ok = false;
+                    break;
+                }
+            }
+            std::fclose(out);
+            std::fclose(in);
+            if (!ok) break;
+        }
+    }
+    closedir(d);
+    return ok;
+}
+
+static void clearDirectoryContents(const std::string& dirPath) {
+    DIR* d = opendir(dirPath.c_str());
+    if (!d) return;
+    struct dirent* ent = nullptr;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string name = ent->d_name;
+        if (name == "." || name == "..") continue;
+        std::string full = (dirPath.back() == '/') ? (dirPath + name) : (dirPath + "/" + name);
+        struct stat st {};
+        if (stat(full.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            fsdevDeleteDirectoryRecursively(full.c_str());
+        } else {
+            std::remove(full.c_str());
+        }
+    }
+    closedir(d);
+}
+
+static bool mountSaveDataFs(const SaveDataEntry& entry, const char* devName, std::string& outErr) {
+    FsSaveDataAttribute attr {};
+    attr.application_id  = entry.applicationId;
+    attr.uid             = entry.uid;
+    attr.save_data_type  = entry.saveDataType;
+    attr.save_data_rank  = FsSaveDataRank_Primary;
+    attr.save_data_index = entry.saveDataIndex;
+
+    FsFileSystem saveFs {};
+    Result rc = fsOpenSaveDataFileSystem(&saveFs, static_cast<FsSaveDataSpaceId>(entry.saveDataSpaceId), &attr);
+    if (R_FAILED(rc)) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "Cannot mount save (0x%08X)", rc);
+        outErr = buf;
+        return false;
+    }
+    if (fsdevMountDevice(devName, saveFs) < 0) {
+        outErr = "fsdevMountDevice failed";
+        return false;
+    }
+    return true;
+}
+
+bool backupSaveDataEntry(const SaveDataEntry& entry, std::string& outBackupPath, std::string& outErr) {
+    if (!mountSaveDataFs(entry, "monsave", outErr)) return false;
+
+    std::time_t now = std::time(nullptr);
+    struct tm tmBuf {};
+    localtime_r(&now, &tmBuf);
+    char ts[32];
+    std::snprintf(ts, sizeof(ts), "%04d%02d%02d_%02d%02d%02d",
+                  tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
+                  tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec);
+
+    std::string dirName = sanitizePathToken(entry.ownerLabel) + "_" + ts;
+    std::string dstDir  = "sdmc:/monolith/saves/" + entry.titleIdHex + "/" + dirName;
+    bool ok = copyTreeSave("monsave:/", dstDir, outErr);
+    fsdevUnmountDevice("monsave");
+    if (ok) outBackupPath = dstDir;
+    return ok;
+}
+
+std::vector<SaveBackupEntry> listSaveBackups(const SaveDataEntry& entry) {
+    std::vector<SaveBackupEntry> out;
+
+    auto scanFolder = [&](const std::string& baseDir, const std::string& tag) {
+        DIR* d = opendir(baseDir.c_str());
+        if (!d) return;
+        struct dirent* ent = nullptr;
+        while ((ent = readdir(d)) != nullptr) {
+            std::string name = ent->d_name;
+            if (name == "." || name == "..") continue;
+            std::string full = baseDir + "/" + name;
+            struct stat st {};
+            if (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+                SaveBackupEntry b;
+                b.label = name;
+                b.folderPath = full;
+                b.sourceTag = tag;
+                out.push_back(std::move(b));
+            }
+        }
+        closedir(d);
+    };
+
+    scanFolder("sdmc:/monolith/saves/" + entry.titleIdHex, "Monolith");
+    // Also detect existing JKSV folder backups for seamless migration!
+    scanFolder("sdmc:/JKSV/" + entry.gameName, "JKSV");
+    std::string cleanGame = sanitizePathToken(entry.gameName);
+    if (cleanGame != entry.gameName) {
+        scanFolder("sdmc:/JKSV/" + cleanGame, "JKSV");
+    }
+
+    std::sort(out.begin(), out.end(), [](const SaveBackupEntry& a, const SaveBackupEntry& b) {
+        return a.label > b.label; // Newest timestamp first
+    });
+    return out;
+}
+
+bool restoreSaveDataEntry(const SaveDataEntry& entry, const std::string& backupFolderPath, std::string& outErr) {
+    if (!mountSaveDataFs(entry, "monsave", outErr)) return false;
+
+    clearDirectoryContents("monsave:/");
+    bool ok = copyTreeSave(backupFolderPath, "monsave:/", outErr);
+    if (ok) {
+        Result crc = fsdevCommitDevice("monsave");
+        if (R_FAILED(crc)) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "Save commit failed (0x%08X)", crc);
+            outErr = buf;
+            ok = false;
+        }
+    }
+    fsdevUnmountDevice("monsave");
+    return ok;
+}
+
+int backupAllSaveData(const std::vector<SaveDataEntry>& entries, int& outFailed) {
+    int okCount = 0;
+    outFailed = 0;
+    for (const auto& sv : entries) {
+        // Back up User & Device saves (skip volatile Cache/BCAT by default in bulk backup)
+        if (sv.saveDataType != FsSaveDataType_Account && sv.saveDataType != FsSaveDataType_Device) {
+            continue;
+        }
+        std::string outPath, err;
+        if (backupSaveDataEntry(sv, outPath, err)) okCount++;
+        else outFailed++;
+    }
+    return okCount;
 }
 
 static bool pathExists(const std::string& p) {

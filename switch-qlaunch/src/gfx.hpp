@@ -2,6 +2,7 @@
 
 #include <SDL2/SDL.h>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 
 namespace monolith {
@@ -37,7 +38,7 @@ public:
     // Draws a crisp vector-rendered Settings gear icon
     void drawGearIcon(int cx, int cy, int size, SDL_Color color);
 
-    // Builds a lush 1280x720 full-bleed ambient hero backdrop from a game's icon or custom 16:9 art
+    // Builds a lush full-bleed ambient hero backdrop from a game's icon or custom 16:9 art
     SDL_Texture* createHeroBackdrop(SDL_Surface* iconSurf, SDL_Surface* customArtSurf, SDL_Color accent);
 
     // Builds an anti-aliased rounded 16:9 cinema game card with edge-to-edge cover art + bottom dark fade
@@ -49,17 +50,31 @@ public:
     // Builds a vibrant diagonal-gradient rounded Homebrew tile with frosted icon badge
     SDL_Texture* createHomebrewTile(SDL_Surface* iconSurf, SDL_Color baseColor, int w, int h, int radius);
 
+    // Thread-safe CPU surface builders (safe to call from background worker thread; upload on main thread)
+    static SDL_Surface* buildHeroBackdropSurface(SDL_Surface* iconSurf, SDL_Surface* customArtSurf, SDL_Color accent);
+    static SDL_Surface* buildRoundedGameCardSurface(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius);
+    static SDL_Surface* buildRoundedBoxArtSurface(SDL_Surface* srcSurf, SDL_Color accent, int w, int h, int radius);
+    static SDL_Surface* loadCachedSurfaceZst(const std::string& path, uint64_t expectedSig);
+    static void saveCachedSurfaceZst(const std::string& path, SDL_Surface* surf, uint64_t sig);
+
 private:
     SDL_Renderer* m_renderer = nullptr;
     SDL_Texture* m_scrimTex = nullptr;
     SDL_Texture* m_logoTex = nullptr;
     std::unordered_map<uint64_t, SDL_Texture*> m_boxCache;
+    std::unordered_map<uint64_t, SDL_Texture*> m_nineSliceCache;
 
     void buildHeroScrim();
     void buildBrandLogo();
+    SDL_Texture* renderSdfBoxTexture(int w, int h, int radius,
+                                     SDL_Color fill, SDL_Color border, int borderW,
+                                     SDL_Color glow, int glowRadius, bool hollow);
     SDL_Texture* getOrCreateBox(int w, int h, int radius,
                                 SDL_Color fill, SDL_Color border, int borderW,
                                 SDL_Color glow, int glowRadius, bool hollow);
+    void drawBoxSmart(int x, int y, int w, int h, int radius,
+                      SDL_Color fill, SDL_Color border, int borderW,
+                      SDL_Color glow, int glowRadius, bool hollow);
 };
 
 } // namespace monolith

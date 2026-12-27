@@ -68,6 +68,7 @@ AppConfig loadConfig() {
     cfg.installToNand = (target == "nand");
     cfg.sfxEnabled = extractJsonBool(body, "sfxEnabled", true);
     cfg.bgmEnabled = extractJsonBool(body, "bgmEnabled", true);
+    cfg.showHomebrew = extractJsonBool(body, "showHomebrew", true);
 
     // Parse "favorites": ["0100...", ...]
     size_t favPos = body.find("\"favorites\"");
@@ -103,6 +104,7 @@ bool saveConfig(const AppConfig& cfg) {
     f << "  \"installTarget\": \"" << (cfg.installToNand ? "nand" : "sd") << "\",\n";
     f << "  \"sfxEnabled\": " << (cfg.sfxEnabled ? "true" : "false") << ",\n";
     f << "  \"bgmEnabled\": " << (cfg.bgmEnabled ? "true" : "false") << ",\n";
+    f << "  \"showHomebrew\": " << (cfg.showHomebrew ? "true" : "false") << ",\n";
     f << "  \"favorites\": [";
     bool first = true;
     for (const auto& tid : cfg.favorites) {

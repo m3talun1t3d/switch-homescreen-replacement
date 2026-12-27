@@ -16,6 +16,7 @@ enum class PageId {
     Games,
     Homebrew,
     Install,
+    Files,
     System
 };
 
@@ -32,7 +33,8 @@ struct GameEntry {
     bool hasRealMeta = false;
     bool favorite = false;
 
-    std::vector<u8> iconJpeg;        // 256x256 JPEG from Horizon ns service
+    std::vector<u8> iconJpeg;        // Optional in-memory 256x256 JPEG (empty when loaded from SD cache to save RAM)
+    std::string iconCachePath;       // Cached icon JPEG on SD (sdmc:/monolith/cache/icons/<TID>.jpg)
     std::string customArtPath;       // Cached 16:9 HD eShop banner (sdmc:/monolith/art/<TID>_banner.jpg or <TID>.jpg)
     std::string boxArtPath;          // Cached HD official box art (sdmc:/monolith/art/<TID>_box.jpg)
     SDL_Texture* cardTex = nullptr;  // Pre-rendered rounded 16:9 cinema card texture
@@ -87,8 +89,17 @@ enum class LanInstallState {
 
 struct LanGameEntry {
     std::string baseTitleIdHex;
+    std::string artIdHex;
     u64 baseTitleId = 0;
     std::string title;
+    std::string publisher;
+    std::string genre;
+    std::string releaseYear;
+    int players = 0;
+    std::string description;
+    std::string bannerPath;
+    std::string boxArtPath;
+    SDL_Color accentColor = {56, 189, 248, 255};
     bool hasBase = false;
     bool hasUpdate = false;
     u32 updateVersion = 0;
@@ -135,6 +146,7 @@ struct AppConfig {
     bool installToNand = false;
     bool sfxEnabled = true;
     bool bgmEnabled = true;
+    bool showHomebrew = true;
     std::unordered_set<std::string> favorites;
 };
 
@@ -193,6 +205,12 @@ struct SaveDataEntry {
     u16 saveDataIndex = 0;
     AccountUid uid {};
     u64 sizeBytes = 0;
+};
+
+struct SaveBackupEntry {
+    std::string label;           // e.g. "Nic_20261227_221500" or "[JKSV] backup1"
+    std::string folderPath;      // Full sdmc:/ path to backup directory
+    std::string sourceTag;       // "Monolith" or "JKSV"
 };
 
 struct SysmoduleEntry {

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <sys/stat.h>
 
 namespace monolith {
 
@@ -41,34 +43,31 @@ bool SoundEngine::init(bool sfxEnabled, bool bgmEnabled) {
     m_bgmEnabled = bgmEnabled;
     m_bgmGainTarget = bgmEnabled ? 1.0f : 0.0f;
     m_bgmGainCur = 0.0f;
+    m_stopping.store(false);
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
         return false;
     }
 
     synthesizeBuiltInSfx();
-    synthesizeBuiltInAmbience();
 
-    // Optional user overrides in sdmc:/monolith/sfx/*.wav (automatically converted to 48kHz stereo S16)
-    static const char* sfxFiles[static_cast<int>(SfxId::Count)] = {
-        "sdmc:/monolith/sfx/move.wav",
-        "sdmc:/monolith/sfx/tab.wav",
-        "sdmc:/monolith/sfx/select.wav",
-        "sdmc:/monolith/sfx/back.wav",
-        "sdmc:/monolith/sfx/launch.wav",
-        "sdmc:/monolith/sfx/favorite.wav",
-        "sdmc:/monolith/sfx/warn.wav"
-    };
-    for (int i = 0; i < static_cast<int>(SfxId::Count); ++i) {
-        std::vector<int16_t> custom;
-        if (loadCustomWav(sfxFiles[i], custom)) {
-            m_sfx[i] = std::move(custom);
-        }
-    }
-    {
-        std::vector<int16_t> customBgm;
-        if (loadCustomWav("sdmc:/monolith/sfx/bgm.wav", customBgm)) {
-            m_bgm = std::move(customBgm);
+    // Only check custom WAV overrides if sdmc:/monolith/sfx/ folder actually exists
+    struct stat sfxDirSt {};
+    if (stat("sdmc:/monolith/sfx", &sfxDirSt) == 0 && S_ISDIR(sfxDirSt.st_mode)) {
+        static const char* sfxFiles[static_cast<int>(SfxId::Count)] = {
+            "sdmc:/monolith/sfx/move.wav",
+            "sdmc:/monolith/sfx/tab.wav",
+            "sdmc:/monolith/sfx/select.wav",
+            "sdmc:/monolith/sfx/back.wav",
+            "sdmc:/monolith/sfx/launch.wav",
+            "sdmc:/monolith/sfx/favorite.wav",
+            "sdmc:/monolith/sfx/warn.wav"
+        };
+        for (int i = 0; i < static_cast<int>(SfxId::Count); ++i) {
+            std::vector<int16_t> custom;
+            if (loadCustomWav(sfxFiles[i], custom)) {
+                m_sfx[i] = std::move(custom);
+            }
         }
     }
 
@@ -86,10 +85,65 @@ bool SoundEngine::init(bool sfxEnabled, bool bgmEnabled) {
     }
 
     SDL_PauseAudioDevice(m_devId, 0);
+
+    // Load (from SD cache) or synthesize 24s BGM asynchronously so boot isn't delayed by ~1.2s!
+    m_bgmThread = std::thread(&SoundEngine::bgmWorkerFunc, this);
     return true;
 }
 
+void SoundEngine::bgmWorkerFunc() {
+    std::vector<int16_t> loaded;
+    struct stat st {};
+    if (stat("sdmc:/monolith/sfx/bgm.wav", &st) == 0) {
+        loadCustomWav("sdmc:/monolith/sfx/bgm.wav", loaded);
+    }
+
+    static const char* BGM_CACHE = "sdmc:/monolith/cache/bgm_v1.pcm";
+    const size_t expectedSamples = static_cast<size_t>(24 * SAMPLE_RATE) * 2;
+    const size_t expectedBytes = expectedSamples * sizeof(int16_t);
+
+    if (loaded.empty() && !m_stopping.load()) {
+        if (FILE* f = std::fopen(BGM_CACHE, "rb")) {
+            loaded.resize(expectedSamples);
+            if (std::fread(loaded.data(), 1, expectedBytes, f) != expectedBytes) {
+                loaded.clear();
+            }
+            std::fclose(f);
+        }
+    }
+
+    if (loaded.empty() && !m_stopping.load()) {
+        synthesizeBuiltInAmbience(loaded);
+        if (!m_stopping.load() && loaded.size() == expectedSamples) {
+            mkdir("sdmc:/monolith", 0777);
+            mkdir("sdmc:/monolith/cache", 0777);
+            std::string tmp = std::string(BGM_CACHE) + ".tmp";
+            if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
+                bool ok = (std::fwrite(loaded.data(), 1, expectedBytes, f) == expectedBytes);
+                std::fclose(f);
+                if (ok) {
+                    std::remove(BGM_CACHE);
+                    std::rename(tmp.c_str(), BGM_CACHE);
+                } else {
+                    std::remove(tmp.c_str());
+                }
+            }
+        }
+    }
+
+    if (!m_stopping.load() && m_devId != 0 && !loaded.empty()) {
+        SDL_LockAudioDevice(m_devId);
+        m_bgm = std::move(loaded);
+        m_bgmPosFrame = 0;
+        SDL_UnlockAudioDevice(m_devId);
+    }
+}
+
 void SoundEngine::shutdown() {
+    m_stopping.store(true);
+    if (m_bgmThread.joinable()) {
+        m_bgmThread.join();
+    }
     if (m_devId != 0) {
         SDL_PauseAudioDevice(m_devId, 1);
         SDL_CloseAudioDevice(m_devId);
@@ -374,7 +428,7 @@ void SoundEngine::synthesizeBuiltInSfx() {
     }
 }
 
-void SoundEngine::synthesizeBuiltInAmbience() {
+void SoundEngine::synthesizeBuiltInAmbience(std::vector<int16_t>& outBgm) {
     // Seamless 24-second Nintendo console-style chill lounge BGM (8 bars @ 80 BPM, Fmaj9 progression)
     // Layers: warm Rhodes electric piano chords + sparkling celesta melody + gentle plucked bass + circular stereo echo
     // Zero continuous low-frequency drone/hum — pure melodic console ambience!
@@ -556,10 +610,10 @@ void SoundEngine::synthesizeBuiltInAmbience() {
     }
     const float scale = 0.24f / peak;
 
-    m_bgm.resize(n * 2);
+    outBgm.resize(n * 2);
     for (size_t i = 0; i < n; ++i) {
-        m_bgm[i * 2]     = clampS16(bufL[i] * scale);
-        m_bgm[i * 2 + 1] = clampS16(bufR[i] * scale);
+        outBgm[i * 2]     = clampS16(bufL[i] * scale);
+        outBgm[i * 2 + 1] = clampS16(bufR[i] * scale);
     }
 }
 

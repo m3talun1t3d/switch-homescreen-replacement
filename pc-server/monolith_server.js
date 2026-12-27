@@ -216,6 +216,7 @@ async function ensureTitleDbs() {
     if (downloadedAny) {
       console.log(`  [TitleDB] Multi-region index ready: ${titleDbMap.size.toLocaleString()} unique titles.`);
       scanFolder();
+      prewarmCatalogArt();
     }
   } finally {
     titleDbLoading = false;
@@ -446,12 +447,15 @@ function scanFolder() {
 
     const totalSize = files.reduce((s, x) => s + x.size, 0);
     const meta = lookupTitleMeta(g.baseId, g.title);
+    const artId = g.baseId || (meta ? meta.id : '');
     catalog.push({
       baseId: g.baseId || '',
+      artId,
       title: (meta && meta.name) ? meta.name : g.title,
       publisher: meta ? meta.publisher : '',
       genre: meta ? meta.genre : '',
       releaseYear: meta ? meta.releaseYear : '',
+      players: meta ? meta.players : 0,
       description: meta ? meta.description : '',
       hasBase: Boolean(g.baseFile),
       hasUpdate: Boolean(g.updateFile),
@@ -473,6 +477,40 @@ function scanFolder() {
   catalog.sort((a, b) => a.title.localeCompare(b.title));
   cachedCatalog = catalog;
   return catalog;
+}
+
+let artPrewarming = false;
+async function prewarmCatalogArt() {
+  if (artPrewarming || !cachedCatalog.length) return;
+  artPrewarming = true;
+  try {
+    const queue = [];
+    for (const g of cachedCatalog) {
+      const tid = g.artId || g.baseId;
+      if (!tid || !/^[0-9A-F]{16}$/.test(tid)) continue;
+      for (const type of ['banner', 'icon']) {
+        const fp = path.join(ART_CACHE_DIR, `${tid}_${type}.jpg`);
+        if (!fs.existsSync(fp) || fs.statSync(fp).size <= 1024) {
+          queue.push({ tid, type, title: g.title });
+        }
+      }
+    }
+    if (!queue.length) return;
+    console.log(`  [Artwork] Pre-downloading ${queue.length} banner/box-art image(s) for PC catalog...`);
+    let downloaded = 0;
+    const workers = Array.from({ length: 3 }, async () => {
+      while (queue.length > 0) {
+        const job = queue.shift();
+        if (!job) break;
+        const ok = await getCachedArtFile(job.tid, job.type, job.title);
+        if (ok) downloaded++;
+      }
+    });
+    await Promise.all(workers);
+    console.log(`  [Artwork] Cached ${downloaded} artwork asset(s) in cache/art/ for instant Switch Install browsing.`);
+  } finally {
+    artPrewarming = false;
+  }
 }
 
 function escHtml(s) {
@@ -552,8 +590,28 @@ const server = http.createServer(async (req, res) => {
 
   if (u.pathname === '/api/rescan') {
     const list = scanFolder();
+    prewarmCatalogArt();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, count: list.length, titleDbCount: titleDbMap.size }));
+    return;
+  }
+
+  if (u.pathname === '/api/install-status' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { if (body.length < 32768) body += chunk; });
+    req.on('end', () => {
+      try {
+        const d = JSON.parse(body || '{}');
+        const ev = String(d.event || 'progress').toLowerCase();
+        const title = d.title || 'Switch Title';
+        if (ev === 'start') console.log(`[Install] Started: ${title}`);
+        else if (ev === 'done') console.log(`[Install OK] Completed: ${title}`);
+        else if (ev === 'cancelled') console.log(`[Install] Cancelled: ${title}`);
+        else if (ev === 'failed') console.log(`[Install FAILED] ${title} - ${d.error || d.stage || 'Unknown error'}`);
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
     return;
   }
 
@@ -619,5 +677,6 @@ server.listen(cfg.port, '0.0.0.0', () => {
   console.log(`  TitleDB Cache : ${titleDbMap.size.toLocaleString()} titles (US + GB + AU)`);
   console.log(`  Switch URL    : http://${ip}:${cfg.port}`);
   console.log('============================================================');
-  ensureTitleDbs();
+  ensureTitleDbs().then(() => prewarmCatalogArt());
+  if (titleDbReady) prewarmCatalogArt();
 });
