@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  pc-server-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PC server dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc-server/requirements.txt
+
+      - name: Syntax check Python files
+        run: |
+          python -m py_compile pc-server/monolith_gui.py pc-server/monolith_server.py
+
+      - name: Run PC server unit and HTTP tests
+        run: |
+          python -m unittest discover -s tests -p "test_*.py" -v
+
+  cpp-and-node-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax check Node.js fallback server
+        run: |
+          node --check pc-server/monolith_server.js
+
+      - name: Build and run C++ helper unit tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra tests/test_switch_helpers.cpp -o test_switch_helpers
+          ./test_switch_helpers

@@ -102,6 +102,12 @@ make sdpack
 
 Build outputs end up in `switch-qlaunch/out/sdcard/`.
 
+To run the PC server and helper tests locally:
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
 ## Repo layout
 
 ```text
