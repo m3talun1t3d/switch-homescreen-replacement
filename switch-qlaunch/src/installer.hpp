@@ -21,8 +21,8 @@ public:
     // Queues ONLY the missing (not yet installed) files for a grouped PC game (never overwrites!)
     int enqueueMissingLanContent(const std::string& pcServerUrl, const LanGameEntry& game, bool installToNand);
 
-    // Queue a locally uploaded file from the embedded Web Browser Uploader
-    void enqueueLocalFile(const std::string& title, const std::string& localPath, u64 sizeBytes, bool installToNand);
+    // Queue a locally stored or web-uploaded file (.nsp/.nsz/.xci/.xcz)
+    void enqueueLocalFile(const std::string& title, const std::string& localPath, u64 sizeBytes, bool installToNand, bool deleteAfterInstall = true);
 
     // Cancel controls (aborts active HTTP stream & cleans up NCM placeholder immediately)
     void cancelActiveJob();

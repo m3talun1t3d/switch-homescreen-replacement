@@ -1,5 +1,6 @@
 #pragma once
 
+#include "file_manager.hpp"
 #include "ftp_server.hpp"
 #include "gfx.hpp"
 #include "installer.hpp"
@@ -26,11 +27,9 @@ enum class TouchTarget {
     InstallStatusPill,
     HeroPlay,
     HeroCloseGame,
-    HeroFavorite,
     HeroBoxArt,
     GameCard,
     HomebrewCard,
-    GamesFilter,
     LanFilter,
     LanRefresh,
     LanEditIp,
@@ -51,6 +50,13 @@ enum class TouchTarget {
     SysModuleToggleLive,
     SysModuleToggleBoot,
     SysModuleRefresh,
+    FmRow,
+    FmRename,
+    FmDelete,
+    FmNewFolder,
+    FmPaste,
+    FmRefresh,
+    FileViewerClose,
     UserPickerCard,
     UserPickerCancel,
     UserPickerBackdrop,
@@ -110,6 +116,9 @@ private:
     void refreshSysmodules();
     void toggleSysmoduleLive(int idx);
     void toggleSysmoduleBoot(int idx);
+    void refreshFileManager();
+    void openFileManagerEntry(int idx, bool& running);
+    void closeFileViewer();
     std::vector<SaveDataEntry> getFilteredSaveEntries() const;
     void openDataConfirm(int actionKind, u64 titleId, int saveIdx, const std::string& title, const std::string& body, const std::string& btnLabel);
     void executeDataConfirmAction();
@@ -133,6 +142,7 @@ private:
     void renderCloseConfirmModal();
     void renderDataConfirmModal();
     void renderErrorModal();
+    void renderFileViewerModal();
 
     void showToast(const std::string& msg, SDL_Color accent = {245, 158, 11, 255}, double durationSec = 3.2);
     void editPcServerAddress();
@@ -172,20 +182,19 @@ private:
 
     // Navigation & smooth UI animation state
     PageId m_page = PageId::Home;
-    int m_focusRow = 1;       // Home: 0=Hero, 1=Games, 2=Homebrew | Games: 0=Hero, 1=Filters, 2=Games
-    int m_heroBtnIdx = 0;     // 0=Play/Resume, 1=Close (if running) or Favorite, 2=Favorite
+    int m_focusRow = 1;       // Home: 0=Hero, 1=Games, 2=Homebrew | Games: 0=Hero, 1=Games
+    int m_heroBtnIdx = 0;     // 0=Play/Resume, 1=Close (if running)
     int m_gameIdx = 0;        // User's game shelf selector (NEVER moved by auto-cycle!)
     int m_heroGameIdx = 0;    // Top Hero showcase game index (auto-cycles on 30s idle timeout)
     float m_gameScrollX = 0.0f;
     float m_gamesPageScrollX = 0.0f;
     int m_hbIdx = 0;
     float m_hbScrollX = 0.0f;
-    int m_filterIdx = 0;      // Games tab: 0=All, 1=Favorites
     int m_lanFilterIdx = 0;   // Install tab: 0=All, 1=Not Installed, 2=Updates, 3=Installed
     int m_lanIdx = 0;
 
-    // 7-Category Switch System Settings + Software, Save Data & Sysmodules Management state
-    int m_sysCategory = 0;    // 0=Software&Data, 1=SaveData, 2=Display&Audio, 3=Sleep&Battery, 4=Network&Applets, 5=Console&Power, 6=Sysmodules
+    // 8-Category Switch System Settings + Software, Save Data, Sysmodules & SD File Manager
+    int m_sysCategory = 0;    // 0=Software&Data, 1=SaveData, 2=Display&Audio, 3=Sleep&Battery, 4=Network&Applets, 5=Console&Power, 6=Sysmodules, 7=FileManager
     bool m_sysInPane = false; // false=left category sidebar focused, true=right pane focused
     int m_sysIdx = 0;         // Selected item in Display/Sleep/Network/Console panes
     int m_sysSoftwareIdx = 0;
@@ -196,6 +205,23 @@ private:
     std::vector<SoftwareStorageEntry> m_softwareStorage;
     std::vector<SaveDataEntry> m_saveEntries;
     std::vector<SysmoduleEntry> m_sysmodules;
+
+    // Built-in SD Card File Manager state
+    std::string m_fmPath = "sdmc:/";
+    std::vector<FileEntry> m_fmEntries;
+    int m_fmIdx = 0;
+    std::string m_fmClipPath;
+    std::string m_fmClipName;
+    bool m_fmClipIsCut = false;
+    std::string m_fmDeletePath;
+    bool m_fileViewerOpen = false;
+    bool m_fileViewerIsImage = false;
+    std::string m_fileViewerTitle;
+    std::vector<std::string> m_fileViewerLines;
+    int m_fileViewerScroll = 0;
+    SDL_Texture* m_fileViewerTex = nullptr;
+    int m_fileViewerTexW = 0;
+    int m_fileViewerTexH = 0;
 
     // Confirmation modal for Delete Software / Archive Software / Delete Save Data
     bool m_dataConfirmOpen = false;

@@ -271,19 +271,6 @@ std::vector<HomebrewEntry> scanHomebrewApps() {
         return a.name < b.name;
     });
 
-    // Prepend a dedicated one-click Homebrew Menu (hbmenu) launcher tile
-    HomebrewEntry hbMenu;
-    if (!parseNroFile("sdmc:/monolith/hbmenu_orig.nro", hbMenu)) {
-        parseNroFile("sdmc:/hbmenu.nro", hbMenu);
-    }
-    hbMenu.nroPath = "__HBMENU__";
-    hbMenu.name = "Homebrew Menu";
-    hbMenu.category = "Loader";
-    if (hbMenu.author.empty()) hbMenu.author = "Switchbrew / Sphaira";
-    hbMenu.description = "Open the Homebrew Menu directly (or hold R + A on any game for Full RAM mode).";
-    hbMenu.cardColor = {14, 116, 144, 255};
-    out.insert(out.begin(), std::move(hbMenu));
-
     return out;
 }
 

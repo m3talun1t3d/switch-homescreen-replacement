@@ -1192,15 +1192,16 @@ int BackgroundInstaller::enqueueMissingLanContent(const std::string& pcServerUrl
     return added;
 }
 
-void BackgroundInstaller::enqueueLocalFile(const std::string& title, const std::string& localPath, u64 sizeBytes, bool installToNand) {
+void BackgroundInstaller::enqueueLocalFile(const std::string& title, const std::string& localPath, u64 sizeBytes, bool installToNand, bool deleteAfterInstall) {
     InstallJob job;
-    job.id = "web-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    job.id = "local-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     job.title = title;
     job.localFile = localPath;
-    job.sourceLabel = "Web Upload";
-    job.stageText = "Queued from browser upload";
+    job.sourceLabel = deleteAfterInstall ? "Web Upload" : "SD Card";
+    job.stageText = deleteAfterInstall ? "Queued from browser upload" : "Queued from SD Card";
     job.totalBytes = sizeBytes;
     job.installToNand = installToNand;
+    job.deleteAfterInstall = deleteAfterInstall;
     job.status = JobStatus::Queued;
 
     {
@@ -1729,7 +1730,7 @@ void BackgroundInstaller::workerLoop() {
         std::string errMsg;
         bool ok = installNsp(current, current.sourceUrl, current.localFile, errMsg);
 
-        if (!current.localFile.empty()) {
+        if (current.deleteAfterInstall && !current.localFile.empty()) {
             std::remove(current.localFile.c_str());
         }
 

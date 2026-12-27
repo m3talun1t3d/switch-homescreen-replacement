@@ -123,6 +123,7 @@ struct InstallJob {
     float progress = 0.0f;    // 0..100
     float speedMBs = 0.0f;
     bool installToNand = false;
+    bool deleteAfterInstall = false;
     JobStatus status = JobStatus::Queued;
 };
 
