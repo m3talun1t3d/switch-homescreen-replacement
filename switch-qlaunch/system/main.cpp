@@ -65,8 +65,9 @@ void __appExit(void) {
 
 namespace {
 
-constexpr const char* NEXT_NRO_FILE   = "sdmc:/monolith/next_nro.txt";
-constexpr const char* EXIT_AFTER_FLAG = "sdmc:/monolith/hb_exit_after.flag";
+constexpr const char* NEXT_NRO_FILE       = "sdmc:/monolith/next_nro.txt";
+constexpr const char* EXIT_AFTER_FLAG     = "sdmc:/monolith/hb_exit_after.flag";
+constexpr const char* INSTALL_ACTIVE_FLAG = "sdmc:/monolith/install_active.flag";
 
 // Exact Horizon OS AccountPreselectedUser launch parameter (must be 0x88 bytes!)
 struct AccountPreselectedUserLaunchParam {
@@ -120,6 +121,12 @@ bool isHolderActive() {
     if (!g_HolderValid) return false;
     if (!serviceIsActive(&g_Holder.s)) return false;
     return !appletHolderCheckFinished(&g_Holder);
+}
+
+bool isInstallActive() {
+    if (!g_HolderValid || !g_HolderIsMenu || !isHolderActive()) return false;
+    struct stat st {};
+    return stat(INSTALL_ACTIVE_FLAG, &st) == 0;
 }
 
 void closeHolder() {
@@ -645,7 +652,12 @@ void pollMessages() {
                 startSleep("LowBattery");
                 break;
             case 29: // AutoPowerDown
-                startSleep("AutoPowerDown");
+                if (isInstallActive()) {
+                    appletReportUserIsActive();
+                    logSys("suppressed AutoPowerDown while install is active");
+                } else {
+                    startSleep("AutoPowerDown");
+                }
                 break;
             case 1:  // ChangeIntoForeground
             case 2:  // ChangeIntoBackground
@@ -672,6 +684,7 @@ int main(int argc, char* argv[]) {
     appletRequestToGetForeground();
     appletLoadAndApplyIdlePolicySettings();
     clearHomebrewLaunchFiles();
+    std::remove(INSTALL_ACTIVE_FLAG);
 
     FILE* lf = std::fopen("sdmc:/monolith/boot.log", "w");
     if (lf) { std::fprintf(lf, "[MonolithSystem] started HOS=0x%08X\n", hosversionGet()); std::fclose(lf); }
@@ -682,8 +695,18 @@ int main(int argc, char* argv[]) {
     if (lf) { std::fprintf(lf, "[MonolithSystem] launchMenu rc=0x%08X\n", lrc); std::fclose(lf); }
 
     // Never exit qlaunch (exiting triggers AM fatal 2128-0100!)
+    int wakeKeepAliveTicks = 0;
     while (true) {
         if (g_SleepGraceTicks > 0) g_SleepGraceTicks--;
+
+        if (isInstallActive()) {
+            if (++wakeKeepAliveTicks >= 333) { // ~5 seconds
+                wakeKeepAliveTicks = 0;
+                appletReportUserIsActive();
+            }
+        } else {
+            wakeKeepAliveTicks = 0;
+        }
 
         pollMessages();
 

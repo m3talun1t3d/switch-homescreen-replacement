@@ -62,6 +62,8 @@ AppConfig loadConfig() {
 
     cfg.pcServerUrl = extractJsonString(body, "pcServerUrl", cfg.pcServerUrl);
     cfg.webUploadPort = extractJsonInt(body, "webUploadPort", cfg.webUploadPort);
+    cfg.ftpPort = extractJsonInt(body, "ftpPort", cfg.ftpPort);
+    cfg.ftpEnabled = extractJsonBool(body, "ftpEnabled", false);
     std::string target = extractJsonString(body, "installTarget", "sd");
     cfg.installToNand = (target == "nand");
     cfg.sfxEnabled = extractJsonBool(body, "sfxEnabled", true);
@@ -96,6 +98,8 @@ bool saveConfig(const AppConfig& cfg) {
     f << "{\n";
     f << "  \"pcServerUrl\": \"" << cfg.pcServerUrl << "\",\n";
     f << "  \"webUploadPort\": " << cfg.webUploadPort << ",\n";
+    f << "  \"ftpPort\": " << cfg.ftpPort << ",\n";
+    f << "  \"ftpEnabled\": " << (cfg.ftpEnabled ? "true" : "false") << ",\n";
     f << "  \"installTarget\": \"" << (cfg.installToNand ? "nand" : "sd") << "\",\n";
     f << "  \"sfxEnabled\": " << (cfg.sfxEnabled ? "true" : "false") << ",\n";
     f << "  \"bgmEnabled\": " << (cfg.bgmEnabled ? "true" : "false") << ",\n";

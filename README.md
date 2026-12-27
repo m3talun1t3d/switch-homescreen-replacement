@@ -22,8 +22,11 @@ A modern Smart TV / cinema-style **Nintendo Switch Home Menu (`qlaunch`) replace
   - Launch any `.nro` directly from the Homebrew shelf via Atmosphère's official `hbl.nsp` using a tiny ~5 ms trampoline (`hbmenu_trampoline.nro`) and return straight back to the homescreen on exit.
   - Hold **`R` + `A`** on any game to open **Full-RAM `hbmenu`** (Title Takeover), or hold **`R` + `A`** on any homebrew app to run that specific `.nro` in Full-RAM mode.
   - Includes a dedicated one-click **Homebrew Menu** tile on the Homebrew shelf.
-- **Home Network (LAN) Game Catalog & Metadata Sync:**
-  - Companion PC server (`pc-server/`) scans your local Switch game library (`.nsp`, `.nsz`, `.xci`), groups Base + latest Update + DLC into a single entry per title, detects what is already installed vs. missing updates/DLC, and serves HD eShop banners, box art, descriptions, and genres over your local Wi-Fi.
+- **Direct-Streaming Wi-Fi Game Installer (`.nsp`, `.nsz`, `.xci`, `.xcz`) & Built-In FTP Server:**
+  - Companion PC server (`pc-server/`) scans your local Switch game library (`.nsp`, `.nsz`, `.xci`, `.xcz`), groups Base + latest Update + DLC into a single entry per title, detects what is already installed vs. missing updates/DLC, and serves HD eShop banners, box art, descriptions, and genres over your local Wi-Fi.
+  - **Zero Temp File Parallel Streaming:** Streams `.nsp`, `.nsz` (on-the-fly Zstandard decompression + ARMv8 hardware AES-128-CTR re-encryption), `.xci`, and `.xcz` directly over HTTP `Range:` through an 8 MB double-buffered RAM pipeline straight into `NcmContentStorage` with full `NcmContentMetaDatabase` + `nsPushApplicationRecord` registration — works on FAT32 with 16 GB+ games and eliminates 2× SD writes.
+  - **Max Switch Wi-Fi Speed & Wake-Lock:** Tuned Switch BSD socket buffers (1 MB RX window, `sb_efficiency=4`), `SO_RCVBUF`/`TCP_NODELAY`, temporary 1.785 GHz CPU boost + `AppletWirelessPriorityMode_OptimizedForWlan`, automatic anti-sleep wake-lock during installs/FTP transfers, live MB/s speed readout, and instant **`- : Cancel`** control.
+  - **Built-In Toggleable FTP Server (Port `5000`):** Full `sdmc:/` FTP server (`PASV`/`PORT`/`LIST`/`MLSD`/`SIZE`/`MDTM`/`RETR`/`STOR`/`DELE`/`MKD`/`RMD`/`RNFR`/`RNTO`) toggleable anytime from the **Install** tab (`+` or tap) or **System → Network & Applets → Built-in FTP Server**.
   - Built-in web upload page served directly from your Switch on port `8080`.
 - **Full 7-Category Switch System Settings, Sysmodules Manager & Native Applets:**
   - **Software & Data Management:** View per-title storage usage (microSD / Console Storage / Game Card), **Archive Software** (keeps save data), **Delete Software**, and **Clean Up Redundant Data**.
@@ -72,10 +75,10 @@ Horizon OS restricts `qlaunch` (`0100000000001000`) to the small System Applet m
 > **Requirement:** Nintendo Switch running **Atmosphère** + **Hekate** (EmuNAND recommended).
 
 ### 1. Test Safely First (Optional)
-Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.3-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
+Copy `switch/MonolithNX/MonolithNX.nro` (or `Switch-Homescreen-Replacement-v1.0.4-standalone.nro`) to your microSD card and launch it from `hbmenu` to preview the UI without replacing your Home Menu.
 
 ### 2. Full Home Screen Replacement (`qlaunch`)
-1. Download and extract **`Switch-Homescreen-Replacement-v1.0.3-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
+1. Download and extract **`Switch-Homescreen-Replacement-v1.0.4-sdpack.zip`** from the [Releases page](https://github.com/m3talun1t3d/switch-homescreen-replacement/releases) to the root of your Switch microSD card.
    - This installs `atmosphere/contents/0100000000001000/exefs.nsp`, `010000000000100B/exefs.nsp`, `0100000000001042/exefs.nsp`, `switch/MonolithNX/MonolithNX.nro`, `monolith/hbmenu_trampoline.nro`, and `monolith/config.json`.
    - *(Note: If you already have a `monolith/config.json`, keep your existing one.)*
 2. **Enable Direct Homebrew `.nro` Launching (2-step safe setup):**
@@ -111,7 +114,7 @@ Install [devkitPro](https://devkitpro.org/) with Nintendo Switch development pac
 ```bash
 pacman -S --needed switch-dev switch-sdl2 switch-sdl2_image switch-sdl2_ttf \
   switch-curl switch-mbedtls switch-freetype switch-harfbuzz \
-  switch-libpng switch-libjpeg-turbo switch-libwebp
+  switch-libpng switch-libjpeg-turbo switch-libwebp switch-libzstd
 ```
 
 ### Build All Targets

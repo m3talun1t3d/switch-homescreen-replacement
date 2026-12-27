@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ftp_server.hpp"
 #include "gfx.hpp"
 #include "installer.hpp"
 #include "lan_catalog.hpp"
@@ -34,6 +35,9 @@ enum class TouchTarget {
     LanRefresh,
     LanEditIp,
     LanGameRow,
+    InstallCancelAll,
+    InstallClearDone,
+    InstallToggleFtp,
     SystemCard,
     SysCategory,
     SysSoftwareRow,
@@ -132,6 +136,7 @@ private:
 
     void showToast(const std::string& msg, SDL_Color accent = {245, 158, 11, 255}, double durationSec = 3.2);
     void editPcServerAddress();
+    void toggleFtpServer();
     void dispatchMenuCommand(MenuActionKind kind, u64 titleId, bool& running, u32 flags = 0, const std::string& nroPath = "", AccountUid userUid = {});
     void dispatchHomebrewLaunch(const std::string& nroPath, bool holdR, bool& running);
     void requestLaunchGame(int gameIdx, bool holdR, bool& running);
@@ -163,6 +168,7 @@ private:
     LanCatalogClient m_lanCatalog;
     GameMetadataClient m_metaClient;
     BackgroundInstaller m_installer;
+    FtpServer m_ftpServer;
 
     // Navigation & smooth UI animation state
     PageId m_page = PageId::Home;
@@ -247,6 +253,8 @@ private:
 
     double m_autoCycleSec = 0.0;
     double m_sysPollSec = 0.0;
+    bool m_installWakeLock = false;
+    double m_wakePingSec = 0.0;
 
     std::string m_toastMsg;
     SDL_Color m_toastColor = {245, 158, 11, 255};

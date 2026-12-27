@@ -3,7 +3,6 @@
 #include "types.hpp"
 
 #include <atomic>
-#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -25,9 +24,15 @@ public:
     // Queue a locally uploaded file from the embedded Web Browser Uploader
     void enqueueLocalFile(const std::string& title, const std::string& localPath, u64 sizeBytes, bool installToNand);
 
+    // Cancel controls (aborts active HTTP stream & cleans up NCM placeholder immediately)
+    void cancelActiveJob();
+    void cancelAllJobs();
+    void clearFinishedJobs();
+
     // Thread-safe snapshots for UI
     std::vector<InstallJob> getJobsSnapshot() const;
     bool getActiveJob(InstallJob& out) const;
+    bool hasActiveOrQueuedJobs() const;
     bool isServerRunning() const { return m_running.load(); }
     void togglePaused() { m_paused.store(!m_paused.load()); }
     bool isPaused() const { return m_paused.load(); }
@@ -36,15 +41,20 @@ public:
     bool consumeTitlesChangedFlag();
 
 private:
+    void updateWakeFlagFile();
     void httpServerLoop(int port);
     void handleHttpClient(int clientFd);
     void workerLoop();
-    bool installNspFile(InstallJob& job, const std::string& nspPath);
-    bool downloadToTemp(InstallJob& job, const std::string& tempPath);
+
+    // Direct streaming NSP installer (works from HTTP Range URL with ZERO SD temp file, or from local file)
+    bool installNsp(InstallJob& job, const std::string& httpUrl, const std::string& localPath, std::string& outErr);
+    void updateJobState(const std::string& jobId, float progress, float speedMBs, const std::string& stage, u64 doneBytes = 0, u64 totalBytes = 0);
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
     std::atomic<bool> m_titlesChanged{false};
+    std::atomic<bool> m_cancelActive{false};
+    std::atomic<int>  m_activeUploads{0};
     int m_serverFd = -1;
 
     mutable std::mutex m_mutex;

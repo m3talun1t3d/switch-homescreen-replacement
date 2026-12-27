@@ -23,7 +23,7 @@ DATA        :=
 
 APP_TITLE   := Switch Homescreen Replacement
 APP_AUTHOR  := m3talun1t3d
-APP_VERSION := 1.0.3
+APP_VERSION := 1.0.4
 APP_ICON    := $(TOPDIR)/icon.jpg
 
 ifeq ($(BUILD_MODE),system)
@@ -57,7 +57,7 @@ else
 LIBS := \
   -lSDL2_image -lSDL2_ttf -lSDL2 -lEGL -lGLESv2 -lglapi -ldrm_nouveau \
   -lcurl -lmbedtls -lmbedx509 -lmbedcrypto \
-  -lfreetype -lharfbuzz -lbz2 -lpng -ljpeg -lwebp -lz \
+  -lfreetype -lharfbuzz -lbz2 -lpng -ljpeg -lwebp -lz -lzstd \
   -lnx -lm
 endif
 

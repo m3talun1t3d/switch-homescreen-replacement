@@ -1,6 +1,8 @@
 {
   "pcServerUrl": "http://192.168.1.100:8099",
   "webUploadPort": 8080,
+  "ftpPort": 5000,
+  "ftpEnabled": false,
   "installTarget": "sd",
   "sfxEnabled": true,
   "bgmEnabled": true,

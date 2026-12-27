@@ -129,6 +129,8 @@ struct InstallJob {
 struct AppConfig {
     std::string pcServerUrl = "http://192.168.1.100:8099";
     int webUploadPort = 8080;
+    int ftpPort = 5000;
+    bool ftpEnabled = false;
     bool installToNand = false;
     bool sfxEnabled = true;
     bool bgmEnabled = true;

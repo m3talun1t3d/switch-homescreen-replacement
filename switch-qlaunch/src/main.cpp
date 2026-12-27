@@ -166,15 +166,16 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
+    // High-throughput yet LibraryApplet-safe Switch BSD socket config
     static const SocketInitConfig sockCfg = {
-        .tcp_tx_buf_size        = 0x8000,
-        .tcp_rx_buf_size        = 0x10000,
-        .tcp_tx_buf_max_size    = 0x40000,
-        .tcp_rx_buf_max_size    = 0x40000,
+        .tcp_tx_buf_size        = 0x10000,   // 64 KB
+        .tcp_rx_buf_size        = 0x20000,   // 128 KB initial
+        .tcp_tx_buf_max_size    = 0x40000,   // 256 KB max TX
+        .tcp_rx_buf_max_size    = 0x100000,  // 1 MB max RX window
         .udp_tx_buf_size        = 0x2400,
         .udp_rx_buf_size        = 0xA500,
-        .sb_efficiency          = 2,
-        .num_bsd_sessions       = 2,
+        .sb_efficiency          = 4,
+        .num_bsd_sessions       = 3,
         .bsd_service_type       = BsdServiceType_User,
     };
     socketInitialize(&sockCfg);

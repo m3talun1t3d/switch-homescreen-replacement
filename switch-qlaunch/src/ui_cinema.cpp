@@ -94,7 +94,14 @@ void MonolithCinemaUI::clearTextCache() {
 }
 
 void MonolithCinemaUI::shutdown() {
+    if (m_installWakeLock) {
+        appletSetAutoSleepDisabled(false);
+        appletSetMediaPlaybackState(false);
+        appletSetIdleTimeDetectionExtension(AppletIdleTimeDetectionExtension_None);
+        m_installWakeLock = false;
+    }
     m_sound.shutdown();
+    m_ftpServer.stop();
     m_lanCatalog.stop();
     m_metaClient.stop();
     m_installer.stop();
@@ -142,6 +149,9 @@ void MonolithCinemaUI::loadAssetsAndData() {
     }
 
     m_installer.start(m_cfg.webUploadPort);
+    if (m_cfg.ftpEnabled) {
+        m_ftpServer.start(m_cfg.ftpPort);
+    }
     m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
 
     // If a game just failed to start or crashed on exit, open a clear Switch-style Error Popup Modal!
@@ -297,6 +307,28 @@ void MonolithCinemaUI::editPcServerAddress() {
         m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
         m_metaClient.syncAsync(m_cfg.pcServerUrl, m_games, false);
         showToast("PC Server saved: " + m_cfg.pcServerUrl, COL_EMERALD);
+    }
+}
+
+void MonolithCinemaUI::toggleFtpServer() {
+    if (m_ftpServer.isRunning()) {
+        m_ftpServer.stop();
+        m_cfg.ftpEnabled = false;
+        saveConfig(m_cfg);
+        m_sound.play(SfxId::Back);
+        showToast("Built-in FTP Server stopped.", COL_GOLD);
+    } else {
+        if (m_ftpServer.start(m_cfg.ftpPort)) {
+            m_cfg.ftpEnabled = true;
+            saveConfig(m_cfg);
+            m_sound.play(SfxId::Select);
+            showToast("FTP Server ON: ftp://" + m_sys.ipAddress + ":" + std::to_string(m_cfg.ftpPort), COL_EMERALD, 5.0);
+        } else {
+            m_cfg.ftpEnabled = false;
+            saveConfig(m_cfg);
+            m_sound.play(SfxId::Warn);
+            showToast("Failed to start FTP Server on port " + std::to_string(m_cfg.ftpPort), COL_CRIMSON);
+        }
     }
 }
 
@@ -620,12 +652,14 @@ void MonolithCinemaUI::renderTopBar() {
     drawText(metStr, metX + 30, 31, m_fontSmall, COL_WHITE);
     m_hitRects.push_back({{metX, 18, metW, 44}, TouchTarget::SettingsGear, 1});
 
-    // Live Background Wi-Fi Install Pill
+    // Live Background Wi-Fi Install + Built-in FTP Pill
     InstallJob activeJob;
     bool hasActive = m_installer.getActiveJob(activeJob);
+    bool ftpOn = m_ftpServer.isRunning();
     std::string instLabel = hasActive
         ? ("Installing " + activeJob.title.substr(0, 14) + " (" + std::to_string(static_cast<int>(activeJob.progress)) + "%)")
-        : (m_installer.isPaused() ? "Installer Paused" : "Wi-Fi Install Ready");
+        : (ftpOn ? ("FTP :" + std::to_string(m_cfg.ftpPort) + "  •  Wi-Fi Ready")
+                 : (m_installer.isPaused() ? "Installer Paused" : "Wi-Fi Install Ready"));
 
     int instW = std::max(176, measureText(instLabel, m_fontSmall) + 42);
     int instX = metX - instW - 10;
@@ -984,51 +1018,94 @@ void MonolithCinemaUI::renderInstallPage() {
     drawText("Open in any PC or phone browser:", lx + 22, ly + 48, m_fontSmall, COL_MUTED);
 
     std::string webUrl = "http://" + m_sys.ipAddress + ":" + std::to_string(m_cfg.webUploadPort);
-    m_gfx.drawRoundedBox(lx + 22, ly + 74, lw - 44, 52, 14, {14, 165, 233, 30}, {56, 189, 248, 120}, 1);
-    drawText(webUrl, lx + 36, ly + 88, m_fontTitle, COL_CYAN);
+    m_gfx.drawRoundedBox(lx + 22, ly + 72, lw - 44, 42, 13, {14, 165, 233, 30}, {56, 189, 248, 120}, 1);
+    drawText(webUrl, lx + 36, ly + 82, m_fontBody, COL_CYAN);
+
+    // Built-in Toggleable FTP Server bar (tap or press + on Install tab!)
+    bool ftpOn = m_ftpServer.isRunning();
+    m_gfx.drawRoundedBox(lx + 22, ly + 120, lw - 44, 34, 12,
+                         ftpOn ? SDL_Color{16, 185, 129, 32} : SDL_Color{255, 255, 255, 12},
+                         ftpOn ? COL_EMERALD : COL_BORDER_SOFT, 1);
+    m_gfx.drawGlowDot(lx + 38, ly + 137, 4, ftpOn ? COL_EMERALD : COL_DIM);
+    std::string ftpBarTxt = ftpOn
+        ? ("FTP ON: ftp://" + m_sys.ipAddress + ":" + std::to_string(m_cfg.ftpPort) + "  (+ / Tap to Stop)")
+        : ("FTP Server: OFF   (+ / Tap to Start on :" + std::to_string(m_cfg.ftpPort) + ")");
+    drawText(ftpBarTxt, lx + 50, ly + 130, m_fontMicro, ftpOn ? COL_EMERALD : COL_MUTED, lw - 80);
+    m_hitRects.push_back({{lx + 22, ly + 118, lw - 44, 38}, TouchTarget::InstallToggleFtp, 0});
 
     // Smooth Rounded Storage Bars
     char sdBuf[64], nandBuf[64];
     std::snprintf(sdBuf, sizeof(sdBuf), "microSD Card: %.1f GB free of %.1f GB", m_sys.sdFreeGB, m_sys.sdTotalGB);
     std::snprintf(nandBuf, sizeof(nandBuf), "Console Storage: %.1f GB free of %.1f GB", m_sys.nandFreeGB, m_sys.nandTotalGB);
 
-    drawText(sdBuf, lx + 22, ly + 146, m_fontMicro, COL_MUTED);
-    m_gfx.drawRoundedBox(lx + 22, ly + 165, lw - 44, 10, 5, {255, 255, 255, 28});
+    drawText(sdBuf, lx + 22, ly + 164, m_fontMicro, COL_MUTED);
+    m_gfx.drawRoundedBox(lx + 22, ly + 181, lw - 44, 9, 4, {255, 255, 255, 28});
     float sdRatio = (m_sys.sdTotalGB > 0.1) ? static_cast<float>(1.0 - m_sys.sdFreeGB / m_sys.sdTotalGB) : 0.0f;
     int sdFill = std::max(10, static_cast<int>((lw - 44) * std::clamp(sdRatio, 0.0f, 1.0f)));
-    m_gfx.drawRoundedBox(lx + 22, ly + 165, sdFill, 10, 5, COL_GOLD);
+    m_gfx.drawRoundedBox(lx + 22, ly + 181, sdFill, 9, 4, COL_GOLD);
 
-    drawText(nandBuf, lx + 22, ly + 190, m_fontMicro, COL_MUTED);
-    m_gfx.drawRoundedBox(lx + 22, ly + 209, lw - 44, 10, 5, {255, 255, 255, 28});
+    drawText(nandBuf, lx + 22, ly + 200, m_fontMicro, COL_MUTED);
+    m_gfx.drawRoundedBox(lx + 22, ly + 217, lw - 44, 9, 4, {255, 255, 255, 28});
     float nandRatio = (m_sys.nandTotalGB > 0.1) ? static_cast<float>(1.0 - m_sys.nandFreeGB / m_sys.nandTotalGB) : 0.0f;
     int nandFill = std::max(10, static_cast<int>((lw - 44) * std::clamp(nandRatio, 0.0f, 1.0f)));
-    m_gfx.drawRoundedBox(lx + 22, ly + 209, nandFill, 10, 5, COL_CYAN);
+    m_gfx.drawRoundedBox(lx + 22, ly + 217, nandFill, 9, 4, COL_CYAN);
 
-    // Live Background Activity Queue
+    // Live Background Activity Queue + Cancel / Clear controls
     drawText("BACKGROUND INSTALL QUEUE", lx + 22, ly + 244, m_fontMicro, COL_GOLD);
     auto jobs = m_installer.getJobsSnapshot();
+    bool hasBusyJobs = m_installer.hasActiveOrQueuedJobs();
+    if (hasBusyJobs) {
+        int cBtnW = 112;
+        int cBtnX = lx + lw - 22 - cBtnW;
+        m_gfx.drawRoundedBox(cBtnX, ly + 236, cBtnW, 26, 13, {239, 68, 68, 42}, {239, 68, 68, 175}, 1);
+        drawText("- : Cancel", cBtnX + 20, ly + 242, m_fontMicro, COL_CRIMSON);
+        m_hitRects.push_back({{cBtnX - 4, ly + 232, cBtnW + 8, 34}, TouchTarget::InstallCancelAll, 0});
+    } else if (!jobs.empty()) {
+        int cBtnW = 98;
+        int cBtnX = lx + lw - 22 - cBtnW;
+        m_gfx.drawRoundedBox(cBtnX, ly + 236, cBtnW, 26, 13, {255, 255, 255, 16}, COL_BORDER_SOFT, 1);
+        drawText("- : Clear", cBtnX + 18, ly + 242, m_fontMicro, COL_MUTED);
+        m_hitRects.push_back({{cBtnX - 4, ly + 232, cBtnW + 8, 34}, TouchTarget::InstallClearDone, 0});
+    }
+
     if (jobs.empty()) {
-        m_gfx.drawRoundedBox(lx + 22, ly + 268, lw - 44, 72, 14, {255, 255, 255, 10}, COL_BORDER_SOFT, 1);
-        drawText("No active transfers.", lx + 36, ly + 284, m_fontSmall, COL_WHITE);
-        drawText("Pick a game on the right to install missing content.", lx + 36, ly + 306, m_fontMicro, COL_DIM);
+        m_gfx.drawRoundedBox(lx + 22, ly + 270, lw - 44, 72, 14, {255, 255, 255, 10}, COL_BORDER_SOFT, 1);
+        drawText("No active transfers.", lx + 36, ly + 286, m_fontSmall, COL_WHITE);
+        drawText("Pick a game on the right to stream-install over Wi-Fi.", lx + 36, ly + 308, m_fontMicro, COL_DIM);
     } else {
-        int jy = ly + 266;
+        int jy = ly + 270;
         for (size_t i = 0; i < std::min<size_t>(jobs.size(), 4); ++i) {
             const auto& j = jobs[i];
             bool act = (j.status == JobStatus::Active);
-            m_gfx.drawRoundedBox(lx + 22, jy, lw - 44, 62, 13,
-                                 act ? SDL_Color{14, 165, 233, 28} : SDL_Color{255, 255, 255, 10},
-                                 act ? COL_CYAN : COL_BORDER_SOFT, 1);
-            drawText(j.title, lx + 34, jy + 8, m_fontSmall, COL_WHITE, lw - 150);
-            char pct[24];
-            std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(j.progress));
-            drawText(j.status == JobStatus::Done ? "Ready" : pct, lx + lw - 86, jy + 8, m_fontSmall,
-                     j.status == JobStatus::Done ? COL_EMERALD : COL_CYAN);
+            bool fail = (j.status == JobStatus::Failed);
+            bool done = (j.status == JobStatus::Done);
+            SDL_Color cardBg = act ? SDL_Color{14, 165, 233, 28}
+                                   : (fail ? SDL_Color{239, 68, 68, 22} : SDL_Color{255, 255, 255, 10});
+            SDL_Color cardBd = act ? COL_CYAN : (fail ? SDL_Color{239, 68, 68, 140} : COL_BORDER_SOFT);
+            m_gfx.drawRoundedBox(lx + 22, jy, lw - 44, 62, 13, cardBg, cardBd, 1);
+
+            char rightBuf[36];
+            SDL_Color rightCol = COL_CYAN;
+            if (done) {
+                std::snprintf(rightBuf, sizeof(rightBuf), "Ready");
+                rightCol = COL_EMERALD;
+            } else if (fail) {
+                std::snprintf(rightBuf, sizeof(rightBuf), j.stageText == "Cancelled" ? "Cancelled" : "Failed");
+                rightCol = COL_CRIMSON;
+            } else if (act && j.speedMBs > 0.05f) {
+                std::snprintf(rightBuf, sizeof(rightBuf), "%d%% • %.1f MB/s", static_cast<int>(j.progress), j.speedMBs);
+            } else {
+                std::snprintf(rightBuf, sizeof(rightBuf), "%d%%", static_cast<int>(j.progress));
+            }
+            int rightW = measureText(rightBuf, m_fontMicro);
+            drawText(j.title, lx + 34, jy + 8, m_fontSmall, COL_WHITE, lw - 88 - rightW);
+            drawText(rightBuf, lx + lw - 34 - rightW, jy + 10, m_fontMicro, rightCol);
 
             m_gfx.drawRoundedBox(lx + 34, jy + 31, lw - 68, 7, 3, {255, 255, 255, 32});
             int pf = std::max(6, static_cast<int>((lw - 68) * (j.progress / 100.0f)));
-            m_gfx.drawRoundedBox(lx + 34, jy + 31, pf, 7, 3, j.status == JobStatus::Done ? COL_EMERALD : COL_CYAN);
-            drawText(j.stageText, lx + 34, jy + 43, m_fontMicro, COL_MUTED, lw - 68);
+            SDL_Color barCol = done ? COL_EMERALD : (fail ? COL_CRIMSON : COL_CYAN);
+            m_gfx.drawRoundedBox(lx + 34, jy + 31, pf, 7, 3, barCol);
+            drawText(j.stageText, lx + 34, jy + 43, m_fontMicro, fail ? COL_CRIMSON : COL_MUTED, lw - 68);
             jy += 70;
         }
     }
@@ -1584,7 +1661,8 @@ void MonolithCinemaUI::renderSystemPage() {
             {"Controllers & Grip", "Open Applet", "Pair or reorder Joy-Con & Pro Controllers", COL_CYAN, false},
             {"Album & Captures", "Open Applet", "Browse screenshots and gameplay clips", COL_CYAN, false},
             {"Screenshot Save Location", m_sys.albumOnSd ? "microSD Card" : "Console Storage", "Where captures & videos are saved by default", COL_GOLD, false},
-            {"User Profile (MyPage)", "Open Applet", "Manage Nintendo Switch user profiles & icons", COL_CYAN, false}
+            {"User Profile (MyPage)", "Open Applet", "Manage Nintendo Switch user profiles & icons", COL_CYAN, false},
+            {"Built-in FTP Server", m_ftpServer.isRunning() ? (m_sys.ipAddress + ":" + std::to_string(m_cfg.ftpPort)) : "Off", "Toggle SD card FTP server (port " + std::to_string(m_cfg.ftpPort) + ")", m_ftpServer.isRunning() ? COL_EMERALD : COL_DIM, false}
         };
     } else {
         headerTitle = "Console Info, Launcher & Power";
@@ -2139,6 +2217,18 @@ void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
         return;
     }
     if (kDown & HidNpadButton_Minus) {
+        if (m_page == PageId::Install) {
+            if (m_installer.hasActiveOrQueuedJobs()) {
+                m_installer.cancelAllJobs();
+                m_sound.play(SfxId::Warn);
+                showToast("Cancelling active install...", COL_CRIMSON);
+            } else if (!m_installer.getJobsSnapshot().empty()) {
+                m_installer.clearFinishedJobs();
+                m_sound.play(SfxId::Back);
+                showToast("Cleared install queue.", COL_CYAN);
+            }
+            return;
+        }
         m_page = PageId::Install;
         m_lanCatalog.refreshAsync(m_cfg.pcServerUrl, m_inventory);
         m_sound.play(SfxId::Tab);
@@ -2279,6 +2369,10 @@ void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
             if (btnA)  dispatchHomebrewLaunch(m_homebrew[m_hbIdx].nroPath, m_rHeld, running);
         }
     } else if (m_page == PageId::Install) {
+        if (btnPlus) {
+            toggleFtpServer();
+            return;
+        }
         if (btnX) {
             editPcServerAddress();
             return;
@@ -2383,7 +2477,7 @@ void MonolithCinemaUI::handleInput(PadState& pad, bool& running) {
                 else if (btnX) toggleSysmoduleBoot(m_sysModuleIdx);
             }
         } else {
-            int count = (m_sysCategory == 2) ? 10 : (m_sysCategory == 3 ? 6 : (m_sysCategory == 4 ? 8 : 7));
+            int count = (m_sysCategory == 2) ? 10 : (m_sysCategory == 3 ? 6 : (m_sysCategory == 4 ? 9 : 7));
             if (m_sysIdx >= count) m_sysIdx = count - 1;
             if (left) {
                 if (m_sysIdx % 2 == 1) m_sysIdx--;
@@ -2510,6 +2604,7 @@ void MonolithCinemaUI::triggerSystemCard(int idx, bool& running) {
                 showToast(m_sys.albumOnSd ? "Screenshots save to microSD Card" : "Screenshots save to Console Storage", COL_GOLD);
                 break;
             case 7: dispatchMenuCommand(MenuActionKind::OpenProfile, 0, running); break;
+            case 8: toggleFtpServer(); break;
         }
     } else if (m_sysCategory == 5) {
         switch (idx) {
@@ -2654,6 +2749,22 @@ void MonolithCinemaUI::executeTouchTap(const TouchHitRect& hit, bool& running) {
 
         case TouchTarget::LanEditIp:
             editPcServerAddress();
+            break;
+
+        case TouchTarget::InstallCancelAll:
+            m_installer.cancelAllJobs();
+            m_sound.play(SfxId::Warn);
+            showToast("Cancelling active install...", COL_CRIMSON);
+            break;
+
+        case TouchTarget::InstallClearDone:
+            m_installer.clearFinishedJobs();
+            m_sound.play(SfxId::Back);
+            showToast("Cleared install queue.", COL_CYAN);
+            break;
+
+        case TouchTarget::InstallToggleFtp:
+            toggleFtpServer();
             break;
 
         case TouchTarget::LanGameRow: {
@@ -3002,6 +3113,27 @@ void MonolithCinemaUI::updateAnimations(double dt) {
         int hbStride = (m_page == PageId::Homebrew) ? (224 + 16) : (192 + 14);
         float targetHbX = static_cast<float>(std::max(0, m_hbIdx - 4) * hbStride);
         m_hbScrollX += (targetHbX - m_hbScrollX) * std::min(1.0f, static_cast<float>(dt * 12.0));
+    }
+
+    // Keep Switch awake (no auto-sleep or screen dimming) while any install or FTP transfer is active!
+    bool installBusy = m_installer.hasActiveOrQueuedJobs() || m_ftpServer.hasActiveTransfers();
+    if (installBusy != m_installWakeLock) {
+        m_installWakeLock = installBusy;
+        appletSetAutoSleepDisabled(installBusy);
+        appletSetMediaPlaybackState(installBusy);
+        appletSetIdleTimeDetectionExtension(
+            installBusy ? AppletIdleTimeDetectionExtension_Extended
+                        : AppletIdleTimeDetectionExtension_None);
+        if (installBusy) {
+            appletReportUserIsActive();
+            m_wakePingSec = 0.0;
+        }
+    } else if (m_installWakeLock) {
+        m_wakePingSec += dt;
+        if (m_wakePingSec >= 5.0) {
+            m_wakePingSec = 0.0;
+            appletReportUserIsActive();
+        }
     }
 
     // Periodic system telemetry refresh
